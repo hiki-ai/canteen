@@ -1,5 +1,5 @@
 import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
-import { arrayRemove, arrayUnion, doc, getDoc, updateDoc } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
+import { doc, getDoc, updateDoc } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
 import { auth, db } from "./firebase.js";
 import {
   cancelFirestoreOrder,
@@ -28,12 +28,14 @@ let ordersError = "";
 let cart = [];
 let currentRoute = "home";
 const GUEST_CART_KEY = "bvc-cart-guest";
+const GUEST_FAVORITES_KEY = "bvc-favorites-guest";
 const AUTH_REQUIRED_ROUTES = new Set(["checkout", "payment-success", "orders", "profile"]);
 let selectedMenuFilter = "All";
 let checkoutSlotId = null;
 let checkoutPaymentMethod = "Demo UPI";
 let currentUser = null;
 let profileData = {};
+let favoriteIds = new Set();
 let unsubscribers = [];
 let currentAuthUser = null;
 
@@ -54,7 +56,12 @@ function safeJsonParse(raw, fallback) {
 }
 
 function isFavorite(itemId) {
-  return Array.isArray(profileData.favorites) && profileData.favorites.includes(itemId);
+  return favoriteIds.has(itemId);
+}
+
+function readFavoriteIds() {
+  const saved = safeJsonParse(localStorage.getItem(GUEST_FAVORITES_KEY) || "[]", []);
+  return Array.isArray(saved) ? saved.filter(id => typeof id === "string") : [];
 }
 
 function saveCart() {
@@ -159,6 +166,18 @@ function addItem(id) {
   }
   existing ? existing.qty++ : cart.push({ ...item, qty: 1 });
   saveCart();
+  const card = document.querySelector(`.food-card[data-id="${CSS.escape(id)}"]`);
+  card?.classList.remove("cart-added");
+  if (card) {
+    void card.offsetWidth;
+    card.classList.add("cart-added");
+  }
+  const cartButton = document.querySelector(".cart-button");
+  cartButton?.classList.remove("cart-bounce");
+  if (cartButton) {
+    void cartButton.offsetWidth;
+    cartButton.classList.add("cart-bounce");
+  }
   toast(`${item.name} added to cart`);
 }
 
@@ -282,6 +301,13 @@ function renderMenu() {
   });
 }
 
+function renderFavorites() {
+  const favorites = menuItems.filter(item => isFavorite(item.id));
+  document.getElementById("mainContent").innerHTML = `<div class="menu-page favorites-page"><div class="section-head"><div><h1 class="page-title" style="margin:0">Your favorites</h1><p>Saved dishes you can add to your cart anytime.</p></div></div>${favorites.length ? `<div class="food-grid">${favorites.map(foodCard).join("")}</div>` : `<div class="empty-state"><i data-lucide="heart"></i><h2>No favorites saved yet</h2><p>Tap the heart on a dish to keep it here.</p><button class="primary-btn" data-route="menu">Browse menu</button></div>`}</div>`;
+  bindDynamic();
+  if (window.lucide) lucide.createIcons();
+}
+
 function renderCart() {
   if (!cart.length) {
     document.getElementById("mainContent").innerHTML = `<div class="cart-page"><h1 class="page-title">Your cart</h1><div class="empty-state"><i data-lucide="shopping-bag"></i><h2>Your cart is empty</h2><p>Add something delicious to get started.</p><button class="primary-btn" data-route="menu">Browse menu</button></div></div>`;
@@ -336,7 +362,7 @@ function renderCheckout() {
   const selectedSlot = validSelected || availableSlots[0] || null;
   checkoutSlotId = selectedSlot?.id || null;
 
-  document.getElementById("mainContent").innerHTML = `<div class="checkout-page"><h1 class="page-title">Checkout</h1>${isOpen ? "" : `<div class="empty-state" style="padding:20px 0 10px"><h2>Canteen is currently closed</h2><p>New orders are paused until an administrator re-opens the canteen.</p></div>`}<div class="checkout-layout"><div><section class="slot-panel"><h3>Recommended pickup slot</h3><p style="color:var(--muted);font-size:12px">Estimated prep: ${prepMinutes} min. Live capacity is checked again before reserving.</p>${availableSlots.length ? `<div class="slot-grid">${availableSlots.map(slot => { const booked = slot.bookedOrders || 0, capacity = slot.capacity || 0; const isSelected = slot.id === checkoutSlotId; return `<button class="slot-option ${isSelected ? "selected" : ""}" data-slot="${escapeHtml(slot.id)}"><strong>${escapeHtml(slotTimeLabel(slot))}</strong><small>${booked} booked • ${Math.max(0, capacity - booked)} left</small><div class="slot-bar"><span style="width:${capacity ? Math.min(100, (booked / capacity) * 100) : 100}%;background:${booked >= capacity * 0.9 ? "#f97316" : "#22c55e"}"></span></div></button>`; }).join("")}</div>` : `<div class="empty-state"><h2>No feasible pickup slots</h2><p>Slots may be full, expired, or too soon for this order. Ask the administrator to open later slots.</p></div>`}</section><section class="payment-panel" style="margin-top:12px"><h3>Demo payment</h3>${[["Demo UPI", "smartphone", "Demo UPI"], ["Demo Card", "credit-card", "Demo Card"], ["Pay at Pickup", "wallet", "Pay at pickup"]].map(([val, icon, label]) => `<button class="payment-option ${checkoutPaymentMethod === val ? "selected" : ""}" data-payment="${escapeHtml(val)}"><i data-lucide="${icon}"></i><strong>${escapeHtml(label)}</strong><span></span></button>`).join("")}</section></div><aside class="summary-card"><h3>Payment summary</h3><div class="summary-row"><span>Items (${cart.reduce((n, i) => n + i.qty, 0)})</span><strong>${rupees(subtotal)}</strong></div><div class="summary-row total"><span>Total</span><strong>${rupees(subtotal)}</strong></div><button class="checkout-btn" id="placeOrder" ${selectedSlot && isOpen ? "" : "disabled"}>${!isOpen ? "Canteen closed" : selectedSlot ? "Place demo order" : "No available pickup slot"}</button><small style="display:block;text-align:center;color:var(--muted);margin-top:9px">No real money will be charged</small></aside></div></div>`;
+  document.getElementById("mainContent").innerHTML = `<div class="checkout-page"><h1 class="page-title">Checkout</h1>${isOpen ? "" : `<div class="empty-state" style="padding:20px 0 10px"><h2>Canteen is currently closed</h2><p>New orders are paused until an administrator re-opens the canteen.</p></div>`}<div class="checkout-layout"><div><section class="slot-panel"><h3>Recommended pickup slot</h3><p style="color:var(--muted);font-size:12px">Estimated prep: ${prepMinutes} min. Live capacity is checked again before reserving.</p>${availableSlots.length ? `<div class="slot-grid">${availableSlots.map(slot => { const booked = slot.bookedOrders || 0, capacity = slot.capacity || 0; const isSelected = slot.id === checkoutSlotId; return `<button class="slot-option ${isSelected ? "selected" : ""}" data-slot="${escapeHtml(slot.id)}"><strong>${escapeHtml(slotTimeLabel(slot))}</strong><small>${booked} booked • ${Math.max(0, capacity - booked)} left</small><div class="slot-bar"><span style="width:${capacity ? Math.min(100, (booked / capacity) * 100) : 100}%;background:${booked >= capacity * 0.9 ? "#f97316" : "#22c55e"}"></span></div></button>`; }).join("")}</div>` : `<div class="empty-state"><h2>No feasible pickup slots</h2><p>Slots may be full, expired, or too soon for this order. Ask the administrator to open later slots.</p></div>`}</section><section class="payment-panel" style="margin-top:12px"><h3>Demo payment</h3>${[["Demo UPI", "smartphone", "Demo UPI"], ["Demo Card", "credit-card", "Demo Card"]].map(([val, icon, label]) => `<button class="payment-option ${checkoutPaymentMethod === val ? "selected" : ""}" data-payment="${escapeHtml(val)}"><i data-lucide="${icon}"></i><strong>${escapeHtml(label)}</strong><span></span></button>`).join("")}</section></div><aside class="summary-card"><h3>Payment summary</h3><div class="summary-row"><span>Items (${cart.reduce((n, i) => n + i.qty, 0)})</span><strong>${rupees(subtotal)}</strong></div><div class="summary-row total"><span>Total</span><strong>${rupees(subtotal)}</strong></div><button class="checkout-btn" id="placeOrder" ${selectedSlot && isOpen ? "" : "disabled"}>${!isOpen ? "Canteen closed" : selectedSlot ? "Place demo order" : "No available pickup slot"}</button><small style="display:block;text-align:center;color:var(--muted);margin-top:9px">No real money will be charged</small></aside></div></div>`;
   bindDynamic();
   if (window.lucide) lucide.createIcons();
 
@@ -425,7 +451,8 @@ function renderOrders() {
       return `<tr><td>${escapeHtml(item.name)}</td><td>${quantity}</td><td>${rupees(price)}</td><td>${rupees(price * quantity)}</td></tr>`;
     }).join("");
     document.getElementById("orderDetailsTitle").textContent = token(order);
-    document.getElementById("orderDetailsBody").innerHTML = `<div class="order-detail-meta"><div><span>Customer name</span><strong>${escapeHtml(order.customerName || order.studentName || profileData.fullName || currentUser.displayName || "Customer")}</strong></div><div><span>Order ID</span><strong>${escapeHtml(order.id)}</strong></div><div><span>Placed</span><strong>${escapeHtml(createdLabel)}</strong></div><div><span>Pickup time</span><strong>${escapeHtml(pickupTimeOnly(order.pickupSlot) || "—")}</strong></div><div><span>Payment</span><strong>${escapeHtml(order.paymentMethod || "—")} · ${escapeHtml(order.paymentStatus || "—")}</strong></div></div><div class="table-scroll"><table class="admin-table order-detail-items"><thead><tr><th>Item</th><th>Qty</th><th>Price</th><th>Subtotal</th></tr></thead><tbody>${itemRows}</tbody></table></div><div class="order-detail-total"><span>${escapeHtml(order.status || "Order")}</span><strong>${rupees(order.totalAmount || 0)}</strong></div>`;
+    const paymentMethod = order.paymentMethod === "Pay at Pickup" ? "Legacy payment" : order.paymentMethod || "—";
+    document.getElementById("orderDetailsBody").innerHTML = `<div class="order-detail-meta"><div><span>Customer name</span><strong>${escapeHtml(order.customerName || order.studentName || profileData.fullName || currentUser.displayName || "Customer")}</strong></div><div><span>Order ID</span><strong>${escapeHtml(order.id)}</strong></div><div><span>Placed</span><strong>${escapeHtml(createdLabel)}</strong></div><div><span>Pickup time</span><strong>${escapeHtml(pickupTimeOnly(order.pickupSlot) || "—")}</strong></div><div><span>Payment</span><strong>${escapeHtml(paymentMethod)} · ${escapeHtml(order.paymentStatus || "—")}</strong></div></div><div class="table-scroll"><table class="admin-table order-detail-items"><thead><tr><th>Item</th><th>Qty</th><th>Price</th><th>Subtotal</th></tr></thead><tbody>${itemRows}</tbody></table></div><div class="order-detail-total"><span>${escapeHtml(order.status || "Order")}</span><strong>${rupees(order.totalAmount || 0)}</strong></div>`;
     document.querySelectorAll(".order-menu").forEach(node => { node.hidden = true; });
     document.getElementById("orderDetailsDialog").showModal();
     if (window.lucide) lucide.createIcons();
@@ -460,7 +487,7 @@ function renderProfile() {
 }
 
 function navigate(route) {
-  const allowed = { home: renderHome, menu: renderMenu, cart: renderCart, checkout: renderCheckout, "payment-success": renderSuccess, orders: renderOrders, profile: renderProfile };
+  const allowed = { home: renderHome, menu: renderMenu, favorites: renderFavorites, cart: renderCart, checkout: renderCheckout, "payment-success": renderSuccess, orders: renderOrders, profile: renderProfile };
   const nextRoute = allowed[route] ? route : "home";
   if (AUTH_REQUIRED_ROUTES.has(nextRoute) && !currentUser) {
     location.assign(`login.html?next=${encodeURIComponent(nextRoute)}`);
@@ -478,22 +505,30 @@ function navigate(route) {
 async function toggleFavorite(button) {
   const itemId = button.dataset.favId;
   if (!itemId) return;
-  if (!currentUser) {
-    toast("Sign in to save your favorites.", "error");
-    return;
-  }
   const currentlyFav = isFavorite(itemId);
+  const nextFavorites = new Set(favoriteIds);
+  if (currentlyFav) nextFavorites.delete(itemId);
+  else nextFavorites.add(itemId);
   button.disabled = true;
   try {
-    await updateDoc(doc(db, "users", currentUser.uid), {
-      favorites: currentlyFav ? arrayRemove(itemId) : arrayUnion(itemId)
-    });
-    const prev = Array.isArray(profileData.favorites) ? profileData.favorites : [];
-    profileData.favorites = currentlyFav ? prev.filter(id => id !== itemId) : [...new Set([...prev, itemId])];
+    if (currentUser) {
+      await updateDoc(doc(db, "users", currentUser.uid), {
+        favorites: [...nextFavorites]
+      });
+      profileData.favorites = [...nextFavorites];
+    } else {
+      localStorage.setItem(GUEST_FAVORITES_KEY, JSON.stringify([...nextFavorites]));
+    }
+    favoriteIds = nextFavorites;
     button.classList.toggle("active", !currentlyFav);
+    button.classList.remove("favorite-pop");
+    void button.offsetWidth;
+    button.classList.add("favorite-pop");
     button.setAttribute("aria-pressed", String(!currentlyFav));
     button.setAttribute("aria-label", `${!currentlyFav ? "Remove from" : "Add to"} favorites`);
-    toast(currentlyFav ? "Removed from favorites" : "Saved to favorites");
+    const item = menuItems.find(entry => entry.id === itemId);
+    toast(`${item?.name || "Item"} ${currentlyFav ? "removed from" : "added to"} favorites`);
+    if (currentRoute === "favorites" && currentlyFav) renderFavorites();
   } catch (error) {
     toast(error.message || "Could not update favorites.", "error");
   } finally {
@@ -550,6 +585,7 @@ window.addEventListener("hashchange", () => {
 });
 
 cart = readSavedCart(GUEST_CART_KEY);
+favoriteIds = new Set(readFavoriteIds());
 renderHome();
 updateCartCount();
 onAuthStateChanged(auth, async user => {
@@ -562,6 +598,7 @@ onAuthStateChanged(auth, async user => {
   profileData = {};
   if (!user) {
     cart = readSavedCart(GUEST_CART_KEY);
+    favoriteIds = new Set(readFavoriteIds());
     updateCartCount();
     navigate(location.hash.slice(1) || "home");
     startPublicListeners();
@@ -587,6 +624,21 @@ onAuthStateChanged(auth, async user => {
     toast(`Could not load your account profile: ${error.message}`, "error");
   }
   if (currentAuthUser !== user) return;
+  const guestFavorites = readFavoriteIds();
+  favoriteIds = new Set([
+    ...(Array.isArray(profileData.favorites) ? profileData.favorites : []),
+    ...guestFavorites
+  ]);
+  if (guestFavorites.length && profileData.role) {
+    try {
+      profileData.favorites = [...favoriteIds];
+      await updateDoc(doc(db, "users", user.uid), { favorites: profileData.favorites });
+      localStorage.removeItem(GUEST_FAVORITES_KEY);
+    } catch (error) {
+      toast(`Could not sync saved guest favorites: ${error.message}`, "error");
+    }
+  }
+  if (currentAuthUser !== user) return;
   const name = profileData.fullName || user.displayName || user.email || "Customer";
   document.getElementById("profileInitials").textContent = name.split(/\s+/).filter(Boolean).map(part => part[0]).slice(0, 2).join("").toUpperCase() || "ST";
 
@@ -610,6 +662,7 @@ onAuthStateChanged(auth, async user => {
   currentUser = null;
   currentAuthUser = null;
   cart = readSavedCart(GUEST_CART_KEY);
+  favoriteIds = new Set(readFavoriteIds());
   updateCartCount();
   navigate(location.hash.slice(1) || "home");
   startPublicListeners();
@@ -638,7 +691,7 @@ function startPublicListeners() {
         }));
         menuLoadedFromFirestore = true;
         syncCartWithMenu();
-        if (["home", "menu"].includes(currentRoute)) navigate(currentRoute);
+        if (["home", "menu", "favorites"].includes(currentRoute)) navigate(currentRoute);
         if (currentRoute === "cart") renderCart();
       } else if (!menuLoadedFromFirestore) {
         toast("Firestore menu is empty. Showing the demo menu until an administrator initializes it.");

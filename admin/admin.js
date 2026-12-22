@@ -198,7 +198,8 @@ function renderOrders() {
       const phoneMarkup = order.customerPhone
         ? `<a class="order-customer-phone" href="tel:${escapeHtml(order.customerPhone)}">${escapeHtml(order.customerPhone)}</a>`
         : `<span class="order-customer-phone">No phone provided</span>`;
-      return `<article class="order-ticket"><div class="order-ticket-heading"><strong>Order ${escapeHtml(token(order))}</strong><span>${rupees(order.totalAmount || 0)}</span></div><div class="order-customer-info"><b>${escapeHtml(customerName)}</b>${phoneMarkup}</div><small class="order-ticket-id">Order ID: ${escapeHtml(order.id)}</small><p>${contents}<br>${escapeHtml(order.pickupSlot || "")}</p><small>${escapeHtml(order.paymentMethod)} · ${escapeHtml(order.paymentStatus)}</small>${canReject ? `<button class="admin-reject" data-reject="${escapeHtml(order.id)}">Reject & release stock</button>` : ""}<div class="ticket-actions">${next ? `<button data-advance="${escapeHtml(order.id)}" data-status="${escapeHtml(next)}">${escapeHtml(next)}</button>` : ""}</div></article>`;
+      const paymentMethod = order.paymentMethod === "Pay at Pickup" ? "Legacy payment" : order.paymentMethod;
+      return `<article class="order-ticket"><div class="order-ticket-heading"><strong>Order ${escapeHtml(token(order))}</strong><span>${rupees(order.totalAmount || 0)}</span></div><div class="order-customer-info"><b>${escapeHtml(customerName)}</b>${phoneMarkup}</div><small class="order-ticket-id">Order ID: ${escapeHtml(order.id)}</small><p>${contents}<br>${escapeHtml(order.pickupSlot || "")}</p><small>${escapeHtml(paymentMethod)} · ${escapeHtml(order.paymentStatus)}</small>${canReject ? `<button class="admin-reject" data-reject="${escapeHtml(order.id)}">Reject & release stock</button>` : ""}<div class="ticket-actions">${next ? `<button data-advance="${escapeHtml(order.id)}" data-status="${escapeHtml(next)}">${escapeHtml(next)}</button>` : ""}</div></article>`;
     }).join("")}</section>`;
   }).join("");
   content.innerHTML = `<div id="adminNotice" class="admin-notice" hidden></div><div class="admin-title"><div><h1>Live order board</h1><small>Changes sync from Firestore snapshots</small></div><div class="admin-order-actions"><button id="reconcileQueue" class="admin-primary">Reconcile public queue</button><button id="deleteAllOrders" class="admin-danger" ${orders.length ? "" : "disabled"}>Delete all orders</button></div></div><div class="kanban">${columns}</div>`;
@@ -592,7 +593,7 @@ function dateTimeFromInputs(dateValue, timeValue) {
 }
 
 function renderPayments() {
-  content.innerHTML = `<div id="adminNotice" class="admin-notice" hidden></div><div class="admin-title"><div><h1>Demo payments</h1><small>Fictional payment records from Firestore</small></div></div><section class="table-card table-scroll">${payments.length ? `<table class="admin-table"><thead><tr><th>Transaction</th><th>Order</th><th>Method</th><th>Amount</th><th>Status</th></tr></thead><tbody>${payments.map(payment => `<tr><td>${escapeHtml(payment.transactionId || "Pay at pickup")}</td><td>${escapeHtml(payment.orderId)}</td><td>${escapeHtml(payment.paymentMethod)}</td><td>${rupees(payment.amount || 0)}</td><td>${escapeHtml(payment.paymentStatus)}</td></tr>`).join("")}</tbody></table>` : "<p class='admin-empty'>No payment records yet.</p>"}</section>`;
+  content.innerHTML = `<div id="adminNotice" class="admin-notice" hidden></div><div class="admin-title"><div><h1>Demo payments</h1><small>Fictional payment records from Firestore</small></div></div><section class="table-card table-scroll">${payments.length ? `<table class="admin-table"><thead><tr><th>Transaction</th><th>Order</th><th>Method</th><th>Amount</th><th>Status</th></tr></thead><tbody>${payments.map(payment => `<tr><td>${escapeHtml(payment.transactionId || "—")}</td><td>${escapeHtml(payment.orderId)}</td><td>${escapeHtml(payment.paymentMethod === "Pay at Pickup" ? "Legacy payment" : payment.paymentMethod)}</td><td>${rupees(payment.amount || 0)}</td><td>${escapeHtml(payment.paymentStatus)}</td></tr>`).join("")}</tbody></table>` : "<p class='admin-empty'>No payment records yet.</p>"}</section>`;
 }
 
 function renderStudents() {
@@ -630,7 +631,7 @@ function renderAnalytics() {
     <div class="stat-grid">
       <div class="stat-card"><div class="stat-card-head"><span>Total orders</span><i data-lucide="clipboard-list"></i></div><strong>${orders.length}</strong><small>All time</small></div>
       <div class="stat-card"><div class="stat-card-head"><span>Paid volume</span><i data-lucide="indian-rupee"></i></div><strong>${rupees(paidTotal)}</strong><small>Demo UPI & Card</small></div>
-      <div class="stat-card"><div class="stat-card-head"><span>Pending pickup</span><i data-lucide="wallet"></i></div><strong>${rupees(pendingTotal)}</strong><small>Pay at pickup</small></div>
+      <div class="stat-card"><div class="stat-card-head"><span>Legacy pending payments</span><i data-lucide="wallet"></i></div><strong>${rupees(pendingTotal)}</strong><small>Existing records only</small></div>
       <div class="stat-card"><div class="stat-card-head"><span>Menu items</span><i data-lucide="utensils"></i></div><strong>${menuItems.length}</strong><small>${menuItems.filter(i => i.available && i.stock > 0).length} in stock</small></div>
     </div>
     <div class="admin-grid">

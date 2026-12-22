@@ -140,7 +140,7 @@ export async function placeFirestoreOrder({ userId, customerName, customerPhone 
       throw new Error("That pickup slot is full or disabled. Please choose another slot.");
     }
 
-    if (!["Demo UPI", "Demo Card", "Pay at Pickup"].includes(paymentMethod)) {
+    if (!["Demo UPI", "Demo Card"].includes(paymentMethod)) {
       throw new Error("Choose a supported demo payment method.");
     }
     if (customerPhone && !/^\d{10}$/.test(customerPhone)) {
@@ -201,7 +201,7 @@ export async function placeFirestoreOrder({ userId, customerName, customerPhone 
     if (existingOrder.exists() || existingPayment.exists()) {
       throw new Error(`Order number ${orderId} is already in use. Ask an administrator to check the order counter.`);
     }
-    const paymentStatus = paymentMethod === "Pay at Pickup" ? "Pending" : "Paid";
+    const paymentStatus = "Paid";
     const timestamp = serverTimestamp();
     transaction.set(orderRef, {
       userId,
@@ -238,7 +238,7 @@ export async function placeFirestoreOrder({ userId, customerName, customerPhone 
       amount: totalAmount,
       paymentMethod,
       paymentStatus,
-      transactionId: paymentMethod === "Pay at Pickup" ? null : `DEMO-${orderRef.id.slice(0, 8).toUpperCase()}`,
+      transactionId: `DEMO-${orderRef.id.slice(0, 8).toUpperCase()}`,
       isDemo: true,
       createdAt: timestamp
     });

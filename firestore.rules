@@ -248,20 +248,8 @@ service cloud.firestore {
         && request.resource.data.totalAmount is int
         && request.resource.data.totalAmount > 0
         && request.resource.data.totalAmount == orderTotal(request.resource.data.items)
-        && request.resource.data.paymentMethod in [
-          'Demo UPI', 'Demo Card', 'Pay at Pickup'
-        ]
-        && request.resource.data.paymentStatus in ['Paid', 'Pending']
-        && (
-          (
-            request.resource.data.paymentMethod == 'Pay at Pickup'
-            && request.resource.data.paymentStatus == 'Pending'
-          )
-          || (
-            request.resource.data.paymentMethod in ['Demo UPI', 'Demo Card']
-            && request.resource.data.paymentStatus == 'Paid'
-          )
-        )
+        && request.resource.data.paymentMethod in ['Demo UPI', 'Demo Card']
+        && request.resource.data.paymentStatus == 'Paid'
         && request.resource.data.status == 'Order Placed'
         && request.resource.data.isDemo == true
         && (
@@ -363,18 +351,9 @@ service cloud.firestore {
         && orderAfter(paymentId).totalAmount == request.resource.data.amount
         && orderAfter(paymentId).paymentMethod == request.resource.data.paymentMethod
         && orderAfter(paymentId).paymentStatus == request.resource.data.paymentStatus
-        && (
-          (
-            request.resource.data.paymentMethod == 'Pay at Pickup'
-            && request.resource.data.paymentStatus == 'Pending'
-            && request.resource.data.transactionId == null
-          )
-          || (
-            request.resource.data.paymentMethod in ['Demo UPI', 'Demo Card']
-            && request.resource.data.paymentStatus == 'Paid'
-            && request.resource.data.transactionId is string
-          )
-        );
+        && request.resource.data.paymentMethod in ['Demo UPI', 'Demo Card']
+        && request.resource.data.paymentStatus == 'Paid'
+        && request.resource.data.transactionId is string;
       allow read: if isAdmin() || (
         signedIn() && resource.data.userId == request.auth.uid
       );

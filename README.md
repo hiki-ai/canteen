@@ -10,11 +10,11 @@ Open `index.html` with a local server:
 python -m http.server 8080
 ```
 
-Then open `http://localhost:8080`. Students use `/login.html`; provisioned administrators use `/admin/login.html`; the public TV board is `/display.html`.
+Then open `http://localhost:8080`. Home, menu, cart, and favorites are available without signing in; checkout, order tracking, and profile require `/login.html`. Provisioned administrators use `/admin/login.html`; the public TV board is `/display.html`.
 
 ## Student authentication
 
-The student app uses Firebase Authentication email/password accounts with browser persistence. Signup writes the student profile to `users/{uid}` in Firestore and always assigns the `student` role. Sign-in includes password reset, remember-me behavior, loading states and readable Firebase errors. Student pages redirect unauthenticated visitors to the sign-in page.
+The customer app uses Firebase Authentication email/password accounts with browser persistence. Signup writes the customer profile to `users/{uid}` in Firestore and always assigns the `student` role. Sign-in includes remember-me behavior, loading states and readable Firebase errors. Password recovery is available on `/forgot-password.html`. Unauthenticated visitors can browse and save a cart and favorites locally; they are prompted to sign in only when entering checkout, order tracking, or profile.
 
 Before using signup/sign-in in Firebase:
 
@@ -26,6 +26,7 @@ Before using signup/sign-in in Firebase:
 ## Firestore live data
 
 - Student menu and pickup slots use Firestore `onSnapshot` listeners.
+- Favorites can be saved from menu cards and opened from the heart icon; guest favorites stay in the browser, and signed-in favorites sync to the user's Firestore profile. Favorite dishes remain orderable from that view.
 - Student order history updates live from a user-filtered Firestore query and sorts results in the client, avoiding a required composite index for this screen.
 - Each student's order card has a three-dot menu with an order-details view; access stays within the authenticated student's own order history and includes the Firestore order ID.
 - Customer-facing pickup labels show only the time range; dates remain available to administrators for schedule management.
@@ -35,7 +36,7 @@ Before using signup/sign-in in Firebase:
 - Admins can choose menu categories from a dropdown, review item photos/prep/stock/availability, and add, edit, enable or disable menu items. Admin order cards display customer name, phone, and order ID.
 - The default fixed schedule creates five-minute morning pickup windows from 11:30–11:40 AM and ten-minute lunch pickup windows from 12:45–1:15 PM, leaving the final 5 and 15 minutes of each break for eating. The admin dashboard automatically maintains the next seven days; admins can configure break times and per-break slot lengths, edit or disable slots, and manually open or close the canteen from Pickup Slots. Clearing unbooked slots preserves booked slots and pauses the fixed schedule until an admin resumes it.
 - The canteen open/closed state is shown on the student home and menu views and blocks checkout while closed.
-- Checkout uses a Firestore transaction to re-check canteen status, current prices, stock, preparation time, token counter and pickup capacity, then writes the order, demo payment, stock decrement and slot reservation together. Firestore rules independently enforce the total, menu-price snapshots, payment state, canteen status and pickup feasibility.
+- Checkout offers Demo UPI and Demo Card only. A Firestore transaction re-checks canteen status, current prices, stock, preparation time, token counter and pickup capacity, then writes the order, demo payment, stock decrement and slot reservation together. Firestore rules independently enforce the total, menu-price snapshots, payment state, canteen status and pickup feasibility.
 - The admin board subscribes to orders, menu items, pickup slots and payments. Status changes are written to Firestore.
 - After authoritative Firestore order updates, the admin client publishes only token/status/pickup time and queue counts to the public-readable `liveQueue` Firestore collection. The display at `/display.html` listens to that collection in realtime. It contains no student identity or payment details.
 - The admin Overview has **Initialize demo data**. It creates missing sample documents and an order-token counter, ensures the next seven days of fixed break slots, and preserves booked slots.
@@ -61,7 +62,7 @@ The included build provides the student account flow, 26 realistic menu items, c
 2. Create Firestore in the configured Firebase project.
 3. Add `localhost` and the deployed host under Authentication → Settings → Authorized domains.
 4. Install the Firebase CLI, run `firebase login`, and deploy the rules/indexes with `firebase deploy --only firestore:rules,firestore:indexes,database`.
-5. Set the administrator's Firestore profile role as described above, then select **Initialize demo menu & slots** from Overview.
+5. Set the administrator's Firestore profile role as described above, then select **Initialize demo data** from Overview.
 6. Never let a user grant themselves the admin role from client code.
 
 Deploy the Firestore rules before using the app; otherwise Firebase reads and writes will be denied. The bundled Realtime Database rules deny access because the public queue now uses Firestore. I have not deployed rules to the configured live project from this workspace.
