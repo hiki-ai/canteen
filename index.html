@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#12372A">
+  <title>BVC Canteen — Smart Pre-Order</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/main.css">
+  <link rel="stylesheet" href="css/responsive.css">
+  <link rel="stylesheet" href="css/animations.css">
+  <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="#" data-route="home" aria-label="BVC Canteen home">
+        <span class="brand-mark"><span>B</span></span>
+        <span><strong>BVC Canteen</strong><small>Bapatla Engineering College</small></span>
+      </a>
+      <nav class="desktop-nav" aria-label="Primary navigation">
+        <button class="nav-link active" data-route="home">Home</button>
+        <button class="nav-link" data-route="menu">Menu</button>
+        <button class="nav-link" data-route="orders">My Orders</button>
+      </nav>
+      <div class="header-actions">
+        <button class="icon-btn theme-toggle" aria-label="Toggle theme"><i data-lucide="moon"></i></button>
+        <button class="icon-btn search-toggle" aria-label="Search" data-route="menu"><i data-lucide="search"></i></button>
+        <button class="cart-button" data-route="cart" aria-label="Open cart">
+          <i data-lucide="shopping-bag"></i><span>Cart</span><b id="cartCount">0</b>
+        </button>
+        <button class="profile-button" data-route="profile" aria-label="Profile">
+          <span id="profileInitials">--</span>
+        </button>
+      </div>
+    </header>
+
+    <main id="mainContent"></main>
+
+    <nav class="bottom-nav" aria-label="Mobile navigation">
+      <button class="active" data-route="home"><i data-lucide="house"></i><span>Home</span></button>
+      <button data-route="menu"><i data-lucide="utensils"></i><span>Menu</span></button>
+      <button class="bottom-cart" data-route="cart"><i data-lucide="shopping-bag"></i><span>Cart</span><b id="mobileCartCount">0</b></button>
+      <button data-route="orders"><i data-lucide="receipt-text"></i><span>Orders</span></button>
+      <button data-route="profile"><i data-lucide="circle-user-round"></i><span>Profile</span></button>
+    </nav>
+  </div>
+
+  <div id="toastRegion" class="toast-region" aria-live="polite"></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
