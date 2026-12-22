@@ -27,12 +27,15 @@ let ordersError = "";
 
 let cart = [];
 let currentRoute = "home";
+const GUEST_CART_KEY = "bvc-cart-guest";
+const AUTH_REQUIRED_ROUTES = new Set(["checkout", "payment-success", "orders", "profile"]);
 let selectedMenuFilter = "All";
 let checkoutSlotId = null;
 let checkoutPaymentMethod = "Demo UPI";
 let currentUser = null;
 let profileData = {};
 let unsubscribers = [];
+let currentAuthUser = null;
 
 function clearListeners() {
   unsubscribers.forEach(unsub => {
@@ -55,10 +58,26 @@ function isFavorite(itemId) {
 }
 
 function saveCart() {
-  if (currentUser) {
-    try { localStorage.setItem(`bvc-cart-${currentUser.uid}`, JSON.stringify(cart)); } catch (_) {}
-  }
+  const cartKey = currentUser ? `bvc-cart-${currentUser.uid}` : GUEST_CART_KEY;
+  try { localStorage.setItem(cartKey, JSON.stringify(cart)); } catch (_) {}
   updateCartCount();
+}
+
+function readSavedCart(key) {
+  const saved = safeJsonParse(localStorage.getItem(key) || "[]", []);
+  return Array.isArray(saved)
+    ? saved.filter(item => item && typeof item.id === "string" && Number.isInteger(item.qty) && item.qty > 0)
+    : [];
+}
+
+function mergeCarts(savedCart, guestCart) {
+  const merged = new Map();
+  [...savedCart, ...guestCart].forEach(item => {
+    const existing = merged.get(item.id);
+    if (existing) existing.qty += item.qty;
+    else merged.set(item.id, { ...item });
+  });
+  return [...merged.values()].slice(0, 6);
 }
 
 function syncCartWithMenu() {
@@ -432,6 +451,7 @@ function renderProfile() {
     : [profileData.department || "Student", profileData.year, profileData.rollNumber].filter(Boolean).join(" · ");
   document.getElementById("mainContent").innerHTML = `<div class="profile-page"><h1 class="page-title">Profile</h1><div class="order-card profile-summary"><div class="profile-avatar">${escapeHtml(initials)}</div><div><h2>${escapeHtml(name)}</h2><p>${escapeHtml(meta)}</p><span>${escapeHtml(currentUser.email || "")}</span></div></div><div class="food-grid profile-stats"><div class="order-card"><strong>${userOrders.length}</strong><p>Total orders</p></div><div class="order-card"><strong>${activeOrders}</strong><p>Active orders</p></div><div class="order-card"><strong>${Array.isArray(profileData.favorites) ? profileData.favorites.length : 0}</strong><p>Favorites</p></div></div><button class="secondary-btn" id="logoutButton"><i data-lucide="log-out"></i> Sign out</button></div>`;
   document.getElementById("logoutButton").onclick = async () => {
+    navigate("home");
     clearListeners();
     try { await signOut(auth); }
     catch (error) { toast(error.message || "Could not sign out. Try again.", "error"); }
@@ -441,7 +461,12 @@ function renderProfile() {
 
 function navigate(route) {
   const allowed = { home: renderHome, menu: renderMenu, cart: renderCart, checkout: renderCheckout, "payment-success": renderSuccess, orders: renderOrders, profile: renderProfile };
-  currentRoute = allowed[route] ? route : "home";
+  const nextRoute = allowed[route] ? route : "home";
+  if (AUTH_REQUIRED_ROUTES.has(nextRoute) && !currentUser) {
+    location.assign(`login.html?next=${encodeURIComponent(nextRoute)}`);
+    return;
+  }
+  currentRoute = nextRoute;
   document.querySelectorAll("[data-route]").forEach(el => el.classList.toggle("active", el.dataset.route === currentRoute));
   allowed[currentRoute]();
   updateCartCount();
@@ -452,7 +477,11 @@ function navigate(route) {
 
 async function toggleFavorite(button) {
   const itemId = button.dataset.favId;
-  if (!currentUser || !itemId) return;
+  if (!itemId) return;
+  if (!currentUser) {
+    toast("Sign in to save your favorites.", "error");
+    return;
+  }
   const currentlyFav = isFavorite(itemId);
   button.disabled = true;
   try {
@@ -520,37 +549,74 @@ window.addEventListener("hashchange", () => {
   if (route !== currentRoute) navigate(route);
 });
 
-document.getElementById("mainContent").innerHTML = `<div class="empty-state"><h2>Checking your session…</h2></div>`;
+cart = readSavedCart(GUEST_CART_KEY);
+renderHome();
+updateCartCount();
 onAuthStateChanged(auth, async user => {
   clearListeners();
-  if (!user) {
-    currentUser = null;
-    location.replace(`login.html?next=${encodeURIComponent(location.hash.slice(1) || "home")}`);
-    return;
-  }
   currentUser = user;
+  currentAuthUser = user;
   ordersLoaded = false;
   ordersError = "";
   userOrders = [];
-  const savedCart = safeJsonParse(localStorage.getItem(`bvc-cart-${user.uid}`) || "[]", []);
-  cart = Array.isArray(savedCart) ? savedCart : [];
+  profileData = {};
+  if (!user) {
+    cart = readSavedCart(GUEST_CART_KEY);
+    updateCartCount();
+    navigate(location.hash.slice(1) || "home");
+    startPublicListeners();
+    return;
+  }
+  cart = mergeCarts(readSavedCart(`bvc-cart-${user.uid}`), readSavedCart(GUEST_CART_KEY));
+  try {
+    localStorage.removeItem(GUEST_CART_KEY);
+    saveCart();
+  } catch (_) {
+    saveCart();
+  }
   try {
     const snapshot = await getDoc(doc(db, "users", user.uid));
     if (!snapshot.exists()) {
-      document.getElementById("mainContent").innerHTML = `<div class="empty-state"><h2>Customer profile not found</h2><p>Your Firebase account is signed in, but its Firestore profile is missing. Ask the canteen administrator to check the customer profile and Firestore rules.</p><button class="secondary-btn" id="missingProfileSignOut">Sign out</button></div>`;
-      document.getElementById("missingProfileSignOut").onclick = () => signOut(auth);
-      return;
+      if (currentAuthUser !== user) return;
+      toast("Your account profile is missing. You can browse, but ask the administrator to restore it before ordering.", "error");
+    } else {
+      profileData = snapshot.data();
     }
-    profileData = snapshot.data();
   } catch (error) {
-    document.getElementById("mainContent").innerHTML = `<div class="empty-state"><h2>Could not load your customer profile</h2><p>${escapeHtml(error.message)}</p><button class="primary-btn" id="retryProfileLoad">Retry</button><button class="secondary-btn" id="profileLoadSignOut">Sign out</button></div>`;
-    document.getElementById("retryProfileLoad").onclick = () => location.reload();
-    document.getElementById("profileLoadSignOut").onclick = () => signOut(auth);
-    return;
+    if (currentAuthUser !== user) return;
+    toast(`Could not load your account profile: ${error.message}`, "error");
   }
+  if (currentAuthUser !== user) return;
   const name = profileData.fullName || user.displayName || user.email || "Customer";
   document.getElementById("profileInitials").textContent = name.split(/\s+/).filter(Boolean).map(part => part[0]).slice(0, 2).join("").toUpperCase() || "ST";
 
+  startPublicListeners();
+  unsubscribers.push(
+    listenUserOrders(user.uid, orders => {
+      userOrders = orders;
+      ordersLoaded = true;
+      ordersError = "";
+      if (currentRoute === "orders") renderOrders();
+      if (currentRoute === "profile") renderProfile();
+    }, error => {
+      ordersLoaded = true;
+      ordersError = error.message || "Firestore rejected the orders request.";
+      if (currentRoute === "orders") renderOrders();
+      toast(`Live order sync failed: ${ordersError}`, "error");
+    })
+  );
+  navigate(location.hash.slice(1) || "home");
+}, error => {
+  currentUser = null;
+  currentAuthUser = null;
+  cart = readSavedCart(GUEST_CART_KEY);
+  updateCartCount();
+  navigate(location.hash.slice(1) || "home");
+  startPublicListeners();
+  toast(`Authentication unavailable: ${error.message}`, "error");
+});
+
+function startPublicListeners() {
   unsubscribers.push(
     listenCanteenSettings(settings => {
       canteenSettings = { isOpen: true, notice: "", defaultCapacity: 10, ...settings };
@@ -558,7 +624,7 @@ onAuthStateChanged(auth, async user => {
       if (currentRoute === "menu") renderMenu();
       if (currentRoute === "cart") renderCart();
       if (currentRoute === "checkout") renderCheckout();
-    }, () => {})
+    }, error => toast(`Canteen settings could not sync: ${error.message}`, "error"))
   );
   unsubscribers.push(
     listenMenu(items => {
@@ -580,27 +646,10 @@ onAuthStateChanged(auth, async user => {
     }, error => toast(`Live menu sync failed: ${error.message}`, "error"))
   );
   unsubscribers.push(
-    listenPickupSlots(slots => {
-      pickupSlots = slots;
+    listenPickupSlots(nextSlots => {
+      pickupSlots = nextSlots;
       if (currentRoute === "home") renderHome();
       if (currentRoute === "checkout") renderCheckout();
     }, error => toast(`Pickup slots could not sync: ${error.message}`, "error"))
   );
-  unsubscribers.push(
-    listenUserOrders(user.uid, orders => {
-      userOrders = orders;
-      ordersLoaded = true;
-      ordersError = "";
-      if (currentRoute === "orders") renderOrders();
-      if (currentRoute === "profile") renderProfile();
-    }, error => {
-      ordersLoaded = true;
-      ordersError = error.message || "Firestore rejected the orders request.";
-      if (currentRoute === "orders") renderOrders();
-      toast(`Live order sync failed: ${ordersError}`, "error");
-    })
-  );
-  navigate(location.hash.slice(1) || "home");
-}, error => {
-  document.getElementById("mainContent").innerHTML = `<div class="empty-state"><h2>Authentication unavailable</h2><p>${escapeHtml(error.message)}</p><a class="primary-btn" href="login.html">Go to sign in</a></div>`;
-});
+}
