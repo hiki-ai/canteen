@@ -1,5 +1,5 @@
 import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
-import { doc, getDoc, updateDoc } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
+import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
 import { auth, db } from "./firebase.js";
 import {
   cancelFirestoreOrder,
@@ -20,6 +20,7 @@ let menuItems = demoMenuItems.map(item => ({
 }));
 let pickupSlots = [];
 let userOrders = [];
+let feedbackByOrder = new Map();
 let canteenSettings = { isOpen: true, notice: "", defaultCapacity: 10 };
 let menuLoadedFromFirestore = false;
 let ordersLoaded = false;
@@ -32,7 +33,7 @@ const GUEST_FAVORITES_KEY = "bvc-favorites-guest";
 const AUTH_REQUIRED_ROUTES = new Set(["checkout", "payment-success", "orders", "profile"]);
 let selectedMenuFilter = "All";
 let checkoutSlotId = null;
-let checkoutPaymentMethod = "Demo UPI";
+let checkoutPaymentMethod = "UPI";
 let currentUser = null;
 let profileData = {};
 let favoriteIds = new Set();
@@ -362,7 +363,7 @@ function renderCheckout() {
   const selectedSlot = validSelected || availableSlots[0] || null;
   checkoutSlotId = selectedSlot?.id || null;
 
-  document.getElementById("mainContent").innerHTML = `<div class="checkout-page"><h1 class="page-title">Checkout</h1>${isOpen ? "" : `<div class="empty-state" style="padding:20px 0 10px"><h2>Canteen is currently closed</h2><p>New orders are paused until an administrator re-opens the canteen.</p></div>`}<div class="checkout-layout"><div><section class="slot-panel"><h3>Recommended pickup slot</h3><p style="color:var(--muted);font-size:12px">Estimated prep: ${prepMinutes} min. Live capacity is checked again before reserving.</p>${availableSlots.length ? `<div class="slot-grid">${availableSlots.map(slot => { const booked = slot.bookedOrders || 0, capacity = slot.capacity || 0; const isSelected = slot.id === checkoutSlotId; return `<button class="slot-option ${isSelected ? "selected" : ""}" data-slot="${escapeHtml(slot.id)}"><strong>${escapeHtml(slotTimeLabel(slot))}</strong><small>${booked} booked • ${Math.max(0, capacity - booked)} left</small><div class="slot-bar"><span style="width:${capacity ? Math.min(100, (booked / capacity) * 100) : 100}%;background:${booked >= capacity * 0.9 ? "#f97316" : "#22c55e"}"></span></div></button>`; }).join("")}</div>` : `<div class="empty-state"><h2>No feasible pickup slots</h2><p>Slots may be full, expired, or too soon for this order. Ask the administrator to open later slots.</p></div>`}</section><section class="payment-panel" style="margin-top:12px"><h3>Demo payment</h3>${[["Demo UPI", "smartphone", "Demo UPI"], ["Demo Card", "credit-card", "Demo Card"]].map(([val, icon, label]) => `<button class="payment-option ${checkoutPaymentMethod === val ? "selected" : ""}" data-payment="${escapeHtml(val)}"><i data-lucide="${icon}"></i><strong>${escapeHtml(label)}</strong><span></span></button>`).join("")}</section></div><aside class="summary-card"><h3>Payment summary</h3><div class="summary-row"><span>Items (${cart.reduce((n, i) => n + i.qty, 0)})</span><strong>${rupees(subtotal)}</strong></div><div class="summary-row total"><span>Total</span><strong>${rupees(subtotal)}</strong></div><button class="checkout-btn" id="placeOrder" ${selectedSlot && isOpen ? "" : "disabled"}>${!isOpen ? "Canteen closed" : selectedSlot ? "Place demo order" : "No available pickup slot"}</button><small style="display:block;text-align:center;color:var(--muted);margin-top:9px">No real money will be charged</small></aside></div></div>`;
+  document.getElementById("mainContent").innerHTML = `<div class="checkout-page"><div class="checkout-heading"><span class="checkout-kicker">Secure checkout preview</span><h1 class="page-title">Almost yours.</h1><p>Choose your pickup and payment method.</p></div>${isOpen ? "" : `<div class="empty-state" style="padding:20px 0 10px"><h2>Canteen is currently closed</h2><p>New orders are paused until an administrator re-opens the canteen.</p></div>`}<div class="checkout-layout"><div><section class="slot-panel"><div class="checkout-section-heading"><span class="checkout-section-icon"><i data-lucide="clock-3"></i></span><div><h3>Pickup time</h3><p>Choose a live slot that fits your preparation time.</p></div></div>${availableSlots.length ? `<div class="slot-grid">${availableSlots.map(slot => { const booked = slot.bookedOrders || 0, capacity = slot.capacity || 0; const isSelected = slot.id === checkoutSlotId; return `<button class="slot-option ${isSelected ? "selected" : ""}" data-slot="${escapeHtml(slot.id)}"><strong>${escapeHtml(slotTimeLabel(slot))}</strong><small>${Math.max(0, capacity - booked)} places left</small><div class="slot-bar"><span style="width:${capacity ? Math.min(100, (booked / capacity) * 100) : 100}%;background:${booked >= capacity * 0.9 ? "#f97316" : "#22c55e"}"></span></div></button>`; }).join("")}</div>` : `<div class="empty-state"><h2>No feasible pickup slots</h2><p>Slots may be full, expired, or too soon for this order. Ask the administrator to open later slots.</p></div>`}</section><section class="payment-panel" id="paymentPanel" style="margin-top:12px"><div class="checkout-section-heading"><span class="checkout-section-icon"><i data-lucide="credit-card"></i></span><div><h3>Payment method</h3><p>Preview checkout only. No real payment is processed.</p></div></div><div class="payment-method-grid">${[["UPI", "qr-code", "UPI QR"], ["Card", "credit-card", "Credit or debit card"]].map(([val, icon, label]) => `<button class="payment-option ${checkoutPaymentMethod === val ? "selected" : ""}" data-payment="${escapeHtml(val)}"><i data-lucide="${icon}"></i><strong>${escapeHtml(label)}</strong><span></span></button>`).join("")}</div><div class="payment-preview" id="paymentPreview"></div></section></div><aside class="summary-card checkout-summary"><span class="summary-label">Order total</span><strong class="checkout-total">${rupees(subtotal)}</strong><div class="summary-row"><span>Items</span><strong>${cart.reduce((n, i) => n + i.qty, 0)}</strong></div><div class="summary-row"><span>Pickup</span><strong>${selectedSlot ? escapeHtml(slotTimeLabel(selectedSlot)) : "Unavailable"}</strong></div><button class="checkout-btn" id="placeOrder" ${selectedSlot && isOpen ? "" : "disabled"}>${!isOpen ? "Canteen closed" : selectedSlot ? `Confirm order · ${rupees(subtotal)}` : "No available pickup slot"}</button><small class="payment-disclaimer">This prototype does not connect to UPI or a card processor.</small></aside></div></div>`;
   bindDynamic();
   if (window.lucide) lucide.createIcons();
 
@@ -375,7 +376,9 @@ function renderCheckout() {
     document.querySelectorAll(".payment-option").forEach(x => x.classList.remove("selected"));
     b.classList.add("selected");
     checkoutPaymentMethod = b.dataset.payment;
+    renderPaymentPreview(subtotal);
   });
+  renderPaymentPreview(subtotal);
   document.getElementById("placeOrder").onclick = async event => {
     if (!checkoutSlotId || canteenSettings.isOpen === false) return;
     const button = event.currentTarget;
@@ -399,14 +402,34 @@ function renderCheckout() {
     } catch (error) {
       toast(error.message || "Could not place the order. Please try again.", "error");
       button.disabled = false;
-      button.textContent = "Place demo order";
+      button.textContent = `Confirm order · ${rupees(subtotal)}`;
     }
   };
 }
 
+function renderPaymentPreview(amount) {
+  const preview = document.getElementById("paymentPreview");
+  if (!preview) return;
+  if (checkoutPaymentMethod === "UPI") {
+    const qrTiles = Array.from({ length: 49 }, (_, index) => {
+      const row = Math.floor(index / 7);
+      const col = index % 7;
+      const finder = (row < 3 && col < 3) || (row < 3 && col > 3) || (row > 3 && col < 3);
+      const filled = finder
+        ? row === 0 || row === 2 || col === 0 || col === 2 || (row === 1 && col === 1)
+        : ((row * 11 + col * 7 + row * col) % 5) < 2;
+      return `<i class="${filled ? "filled" : ""}"></i>`;
+    }).join("");
+    preview.innerHTML = `<div class="upi-preview"><div class="demo-qr" aria-hidden="true">${qrTiles}</div><div><strong>Scan-to-pay preview</strong><p>Amount: <b>${rupees(amount)}</b></p><span>Visual preview only. This is not a scannable UPI QR.</span></div></div>`;
+    return;
+  }
+  preview.innerHTML = `<div class="card-preview"><div class="card-preview-top"><span>BVC CANTEEN</span><i data-lucide="contactless"></i></div><div class="card-preview-number">•••• &nbsp; •••• &nbsp; •••• &nbsp; 4242</div><div class="card-preview-bottom"><span>SAMPLE CARD · NOT CHARGED</span><strong>${rupees(amount)}</strong></div></div><p class="card-preview-note">Sample card preview only. Do not enter real card details; this prototype does not connect to a payment processor.</p>`;
+  if (window.lucide) lucide.createIcons();
+}
+
 function renderSuccess() {
   const o = safeJsonParse(sessionStorage.getItem("bvc-last-order") || "{}", {});
-  document.getElementById("mainContent").innerHTML = `<div class="cart-page" style="max-width:620px;margin:auto;text-align:center"><div style="width:74px;height:74px;border-radius:50%;background:#eaf7ee;color:var(--primary);display:grid;place-items:center;margin:20px auto"><i data-lucide="check" style="width:40px;height:40px"></i></div><h1 class="page-title" style="margin-bottom:8px">Order confirmed</h1><p>Your canteen pickup is reserved</p><div class="summary-card" style="position:static;text-align:left;margin-top:22px"><div style="text-align:center;padding:12px"><span style="font-size:12px;color:var(--muted)">Order number</span><div style="font-size:42px;font-weight:800;color:var(--primary);margin:4px">${escapeHtml(o.token || String(o.tokenSequence || 100).padStart(5, "0"))}</div></div><div class="summary-row"><span>Pickup time</span><strong>${escapeHtml(pickupTimeOnly(o.slot) || "—")}</strong></div><div class="summary-row"><span>Demo payment</span><strong>${escapeHtml(o.payment || "Demo UPI")}</strong></div><div class="summary-row total"><span>Amount</span><strong>${rupees(o.total || 0)}</strong></div><button class="checkout-btn" data-route="orders">Track order</button></div></div>`;
+  document.getElementById("mainContent").innerHTML = `<div class="cart-page" style="max-width:620px;margin:auto;text-align:center"><div style="width:74px;height:74px;border-radius:50%;background:#eaf7ee;color:var(--primary);display:grid;place-items:center;margin:20px auto"><i data-lucide="check" style="width:40px;height:40px"></i></div><h1 class="page-title" style="margin-bottom:8px">Order confirmed</h1><p>Your canteen pickup is reserved</p><div class="summary-card" style="position:static;text-align:left;margin-top:22px"><div style="text-align:center;padding:12px"><span style="font-size:12px;color:var(--muted)">Order number</span><div style="font-size:42px;font-weight:800;color:var(--primary);margin:4px">${escapeHtml(o.token || String(o.tokenSequence || 100).padStart(5, "0"))}</div></div><div class="summary-row"><span>Pickup time</span><strong>${escapeHtml(pickupTimeOnly(o.slot) || "—")}</strong></div><div class="summary-row"><span>Payment method</span><strong>${escapeHtml(o.payment || "UPI")}</strong></div><div class="summary-row total"><span>Amount</span><strong>${rupees(o.total || 0)}</strong></div><button class="checkout-btn" data-route="orders">Track order</button></div></div>`;
   bindDynamic();
   if (window.lucide) lucide.createIcons();
 }
@@ -419,14 +442,21 @@ function renderOrders() {
     : String(order.tokenSequence).padStart(5, "0");
   const steps = ["Order Placed", "Confirmed", "Preparing", "Ready to Collect"];
   const statusIndex = status => Math.max(0, steps.indexOf(status));
+  const feedbackMarkup = order => {
+    const feedback = feedbackByOrder.get(order.id);
+    if (feedback) {
+      return `<div class="feedback-submitted"><span>Thank you for your feedback</span><strong>${"★".repeat(feedback.rating)}${"☆".repeat(5 - feedback.rating)}</strong>${feedback.comment ? `<p>${escapeHtml(feedback.comment)}</p>` : ""}</div>`;
+    }
+    return `<form class="feedback-form" data-feedback-form="${escapeHtml(order.id)}"><strong>How was your order?</strong><div class="feedback-stars" role="radiogroup" aria-label="Rate your order">${[1, 2, 3, 4, 5].map(rating => `<label><input type="radio" name="rating" value="${rating}" required><span aria-label="${rating} stars">★</span></label>`).join("")}</div><label class="feedback-comment"><span>Anything we can improve? (optional)</span><textarea name="comment" rows="2" maxlength="500" placeholder="Share a quick note"></textarea></label><button class="feedback-submit" type="submit">Send feedback</button></form>`;
+  };
   const orderActions = order => `<div class="order-head-actions"><span class="status-pill">${escapeHtml(order.status)}</span><div class="order-menu-wrap"><button class="order-menu-trigger" type="button" aria-label="More actions for order ${escapeHtml(token(order))}" aria-expanded="false"><i data-lucide="ellipsis-vertical"></i></button><div class="order-menu" hidden><button type="button" data-order-details="${escapeHtml(order.id)}">Order details</button></div></div></div>`;
-  const activeMarkup = activeOrders.map(order => `<article class="order-card active-order-card"><div class="order-head"><div><span class="order-kicker">Active order</span><div class="token">${escapeHtml(token(order))}</div></div>${orderActions(order)}</div><div class="active-order-info"><strong>${escapeHtml(pickupTimeOnly(order.pickupSlot))}</strong><span>${Object.values(order.items || {}).map(item => `${escapeHtml(item.name)} × ${item.quantity}`).join(" · ")}</span></div><div class="stepper">${steps.map((step, index) => `<div class="step ${index <= statusIndex(order.status) ? "done" : ""}"><span class="step-dot"></span><span>${step === "Order Placed" ? "Placed" : step === "Ready to Collect" ? "Ready" : step}</span></div>`).join("")}</div>${["Order Placed", "Confirmed"].includes(order.status) ? `<button class="text-button cancel-order" data-order-id="${escapeHtml(order.id)}">Cancel order</button>` : ""}</article>`).join("");
-  const recentMarkup = recentOrders.map(order => `<article class="order-card recent-order-card"><div class="order-head"><div class="token">${escapeHtml(token(order))}</div>${orderActions(order)}</div><p>${Object.values(order.items || {}).map(item => `${escapeHtml(item.name)} × ${item.quantity}`).join(" · ")}</p></article>`).join("");
+  const activeMarkup = activeOrders.map(order => `<article class="order-card active-order-card"><div class="order-head"><div><span class="order-kicker">ORDER IN PROGRESS</span><div class="token">#${escapeHtml(token(order))}</div></div>${orderActions(order)}</div><div class="track-order-summary"><div class="track-pickup-icon"><i data-lucide="package-check"></i></div><div><span>Pickup window</span><strong>${escapeHtml(pickupTimeOnly(order.pickupSlot))}</strong></div><div class="track-order-items">${Object.values(order.items || {}).map(item => `${escapeHtml(item.name)} × ${item.quantity}`).join(" · ")}</div></div><div class="track-status-copy"><strong>${escapeHtml(order.status)}</strong><span>${order.status === "Ready to Collect" ? "Your order is ready. Head to the pickup counter." : "We’ll update your order here as it moves through the kitchen."}</span></div><div class="stepper">${steps.map((step, index) => `<div class="step ${index <= statusIndex(order.status) ? "done" : ""} ${index === statusIndex(order.status) ? "current" : ""}"><span class="step-dot">${index < statusIndex(order.status) ? "✓" : index + 1}</span><span>${step === "Order Placed" ? "Placed" : step === "Ready to Collect" ? "Ready" : step}</span></div>`).join("")}</div>${["Order Placed", "Confirmed"].includes(order.status) ? `<button class="text-button cancel-order" data-order-id="${escapeHtml(order.id)}">Cancel order</button>` : ""}</article>`).join("");
+  const recentMarkup = recentOrders.map(order => `<article class="order-card recent-order-card"><div class="order-head"><div><span class="order-kicker">${order.status === "Collected" ? "COMPLETED ORDER" : "ORDER UPDATE"}</span><div class="token">#${escapeHtml(token(order))}</div></div>${orderActions(order)}</div><p>${Object.values(order.items || {}).map(item => `${escapeHtml(item.name)} × ${item.quantity}`).join(" · ")}</p>${order.status === "Collected" ? feedbackMarkup(order) : ""}</article>`).join("");
   const orderState = !ordersLoaded
     ? `<div class="order-card">Loading orders…</div>`
     : ordersError
       ? `<div class="empty-state"><h2>Orders could not be loaded</h2><p>${escapeHtml(ordersError)}</p><p>Check your connection and Firestore access, then reload this page.</p></div>`
-      : activeMarkup || `<div class="empty-state"><i data-lucide="receipt-text"></i><h2>No active orders</h2><p>Your upcoming pickups will appear here.</p><button class="primary-btn" data-route="menu">Order food</button></div>`;
+      : activeMarkup || `<div class="empty-state"><i data-lucide="receipt-text"></i><h2>No active orders</h2><p>${recentOrders.length ? "Your completed orders are listed below." : "Your upcoming pickups will appear here."}</p>${recentOrders.length ? "" : `<button class="primary-btn" data-route="menu">Order food</button>`}</div>`;
   document.getElementById("mainContent").innerHTML = `<div class="orders-page"><h1 class="page-title">My orders</h1>${orderState}${!ordersError && recentOrders.length ? `<h2 class="recent-orders-title">Recent orders</h2>${recentMarkup}` : ""}<dialog class="order-details-dialog" id="orderDetailsDialog"><div class="order-details-head"><div><span class="order-kicker">Order details</span><h2 id="orderDetailsTitle"></h2></div><form method="dialog"><button class="order-dialog-close" aria-label="Close order details"><i data-lucide="x"></i></button></form></div><div id="orderDetailsBody"></div></dialog></div>`;
   bindDynamic();
   if (window.lucide) lucide.createIcons();
@@ -451,7 +481,7 @@ function renderOrders() {
       return `<tr><td>${escapeHtml(item.name)}</td><td>${quantity}</td><td>${rupees(price)}</td><td>${rupees(price * quantity)}</td></tr>`;
     }).join("");
     document.getElementById("orderDetailsTitle").textContent = token(order);
-    const paymentMethod = order.paymentMethod === "Pay at Pickup" ? "Legacy payment" : order.paymentMethod || "—";
+    const paymentMethod = ({ "Demo UPI": "UPI", "Demo Card": "Card", "Pay at Pickup": "Legacy payment" })[order.paymentMethod] || order.paymentMethod || "—";
     document.getElementById("orderDetailsBody").innerHTML = `<div class="order-detail-meta"><div><span>Customer name</span><strong>${escapeHtml(order.customerName || order.studentName || profileData.fullName || currentUser.displayName || "Customer")}</strong></div><div><span>Order ID</span><strong>${escapeHtml(order.id)}</strong></div><div><span>Placed</span><strong>${escapeHtml(createdLabel)}</strong></div><div><span>Pickup time</span><strong>${escapeHtml(pickupTimeOnly(order.pickupSlot) || "—")}</strong></div><div><span>Payment</span><strong>${escapeHtml(paymentMethod)} · ${escapeHtml(order.paymentStatus || "—")}</strong></div></div><div class="table-scroll"><table class="admin-table order-detail-items"><thead><tr><th>Item</th><th>Qty</th><th>Price</th><th>Subtotal</th></tr></thead><tbody>${itemRows}</tbody></table></div><div class="order-detail-total"><span>${escapeHtml(order.status || "Order")}</span><strong>${rupees(order.totalAmount || 0)}</strong></div>`;
     document.querySelectorAll(".order-menu").forEach(node => { node.hidden = true; });
     document.getElementById("orderDetailsDialog").showModal();
@@ -465,6 +495,36 @@ function renderOrders() {
     } catch (error) {
       toast(error.message || "Could not cancel this order.", "error");
       button.disabled = false;
+    }
+  });
+  document.querySelectorAll("[data-feedback-form]").forEach(form => form.onsubmit = async event => {
+    event.preventDefault();
+    const orderId = form.dataset.feedbackForm;
+    const order = userOrders.find(item => item.id === orderId);
+    const rating = Number(new FormData(form).get("rating"));
+    const comment = String(new FormData(form).get("comment") || "").trim();
+    if (!order || order.status !== "Collected" || !Number.isInteger(rating) || rating < 1 || rating > 5) {
+      toast("Choose a rating for a collected order before sending feedback.", "error");
+      return;
+    }
+    const submit = form.querySelector("button[type=submit]");
+    submit.disabled = true;
+    try {
+      const feedback = {
+        orderId,
+        userId: currentUser.uid,
+        customerName: order.customerName || profileData.fullName || currentUser.displayName || "Customer",
+        rating,
+        comment,
+        createdAt: serverTimestamp()
+      };
+      await setDoc(doc(db, "feedback", orderId), feedback);
+      feedbackByOrder.set(orderId, { ...feedback, createdAt: new Date() });
+      renderOrders();
+      toast("Thanks! Your feedback was sent to the canteen.");
+    } catch (error) {
+      toast(`Could not send feedback: ${error.message}`, "error");
+      submit.disabled = false;
     }
   });
 }
@@ -595,6 +655,7 @@ onAuthStateChanged(auth, async user => {
   ordersLoaded = false;
   ordersError = "";
   userOrders = [];
+  feedbackByOrder = new Map();
   profileData = {};
   if (!user) {
     cart = readSavedCart(GUEST_CART_KEY);
@@ -648,6 +709,17 @@ onAuthStateChanged(auth, async user => {
       userOrders = orders;
       ordersLoaded = true;
       ordersError = "";
+      const completed = orders.filter(order => order.status === "Collected");
+      Promise.all(completed.map(async order => {
+        const snapshot = await getDoc(doc(db, "feedback", order.id));
+        return snapshot.exists() ? [order.id, snapshot.data()] : null;
+      })).then(entries => {
+        if (currentAuthUser !== user) return;
+        const loadedFeedback = new Map(feedbackByOrder);
+        entries.filter(Boolean).forEach(([orderId, feedback]) => loadedFeedback.set(orderId, feedback));
+        feedbackByOrder = loadedFeedback;
+        if (currentRoute === "orders") renderOrders();
+      }).catch(error => toast(`Order feedback could not be loaded: ${error.message}`, "error"));
       if (currentRoute === "orders") renderOrders();
       if (currentRoute === "profile") renderProfile();
     }, error => {

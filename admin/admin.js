@@ -14,6 +14,7 @@ let orders = [];
 let menuItems = [];
 let slots = [];
 let payments = [];
+let feedbackItems = [];
 let students = [];
 let canteenSettings = { isOpen: true, notice: "", defaultCapacity: 10, ...DEFAULT_BREAK_SETTINGS };
 let adminUser = null;
@@ -123,6 +124,14 @@ function token(order) {
     : String(order.tokenSequence).padStart(5, "0");
 }
 
+function paymentMethodLabel(method) {
+  return ({
+    "Demo UPI": "UPI",
+    "Demo Card": "Card",
+    "Pay at Pickup": "Legacy payment"
+  })[method] || method || "—";
+}
+
 function sortedOrders() {
   return [...orders].sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
 }
@@ -153,7 +162,7 @@ async function publishQueue(options = {}) {
 function renderOverview() {
   const count = status => orders.filter(order => order.status === status).length;
   const demoRevenue = payments
-    .filter(payment => payment.paymentStatus === "Paid")
+    .filter(payment => ["Simulated", "Paid"].includes(payment.paymentStatus))
     .reduce((sum, payment) => sum + (Number(payment.amount) || 0), 0);
   const openPlaces = slots
     .filter(slot => slot.isAvailable !== false)
@@ -198,7 +207,7 @@ function renderOrders() {
       const phoneMarkup = order.customerPhone
         ? `<a class="order-customer-phone" href="tel:${escapeHtml(order.customerPhone)}">${escapeHtml(order.customerPhone)}</a>`
         : `<span class="order-customer-phone">No phone provided</span>`;
-      const paymentMethod = order.paymentMethod === "Pay at Pickup" ? "Legacy payment" : order.paymentMethod;
+      const paymentMethod = paymentMethodLabel(order.paymentMethod);
       return `<article class="order-ticket"><div class="order-ticket-heading"><strong>Order ${escapeHtml(token(order))}</strong><span>${rupees(order.totalAmount || 0)}</span></div><div class="order-customer-info"><b>${escapeHtml(customerName)}</b>${phoneMarkup}</div><small class="order-ticket-id">Order ID: ${escapeHtml(order.id)}</small><p>${contents}<br>${escapeHtml(order.pickupSlot || "")}</p><small>${escapeHtml(paymentMethod)} · ${escapeHtml(order.paymentStatus)}</small>${canReject ? `<button class="admin-reject" data-reject="${escapeHtml(order.id)}">Reject & release stock</button>` : ""}<div class="ticket-actions">${next ? `<button data-advance="${escapeHtml(order.id)}" data-status="${escapeHtml(next)}">${escapeHtml(next)}</button>` : ""}</div></article>`;
     }).join("")}</section>`;
   }).join("");
@@ -593,7 +602,15 @@ function dateTimeFromInputs(dateValue, timeValue) {
 }
 
 function renderPayments() {
-  content.innerHTML = `<div id="adminNotice" class="admin-notice" hidden></div><div class="admin-title"><div><h1>Demo payments</h1><small>Fictional payment records from Firestore</small></div></div><section class="table-card table-scroll">${payments.length ? `<table class="admin-table"><thead><tr><th>Transaction</th><th>Order</th><th>Method</th><th>Amount</th><th>Status</th></tr></thead><tbody>${payments.map(payment => `<tr><td>${escapeHtml(payment.transactionId || "—")}</td><td>${escapeHtml(payment.orderId)}</td><td>${escapeHtml(payment.paymentMethod === "Pay at Pickup" ? "Legacy payment" : payment.paymentMethod)}</td><td>${rupees(payment.amount || 0)}</td><td>${escapeHtml(payment.paymentStatus)}</td></tr>`).join("")}</tbody></table>` : "<p class='admin-empty'>No payment records yet.</p>"}</section>`;
+  content.innerHTML = `<div id="adminNotice" class="admin-notice" hidden></div><div class="admin-title"><div><h1>Payments</h1><small>Checkout prototype records; no real payments are processed.</small></div></div><section class="table-card table-scroll">${payments.length ? `<table class="admin-table"><thead><tr><th>Transaction</th><th>Order</th><th>Method</th><th>Amount</th><th>Status</th></tr></thead><tbody>${payments.map(payment => `<tr><td>${escapeHtml(payment.transactionId || "—")}</td><td>${escapeHtml(payment.orderId)}</td><td>${escapeHtml(paymentMethodLabel(payment.paymentMethod))}</td><td>${rupees(payment.amount || 0)}</td><td>${escapeHtml(payment.paymentStatus)}</td></tr>`).join("")}</tbody></table>` : "<p class='admin-empty'>No payment records yet.</p>"}</section>`;
+}
+
+function renderFeedback() {
+  const orderedFeedback = [...feedbackItems].sort((a, b) => {
+    const time = entry => entry.createdAt?.toMillis?.() || entry.createdAt?.getTime?.() || 0;
+    return time(b) - time(a);
+  });
+  content.innerHTML = `<div id="adminNotice" class="admin-notice" hidden></div><div class="admin-title"><div><h1>Customer feedback</h1><small>${orderedFeedback.length} responses from collected orders</small></div></div>${orderedFeedback.length ? `<div class="feedback-admin-list">${orderedFeedback.map(entry => { const order = orders.find(item => item.id === entry.orderId); const date = entry.createdAt?.toDate?.() || entry.createdAt; const dateLabel = date instanceof Date && !Number.isNaN(date.getTime()) ? new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short" }).format(date) : "—"; return `<article class="feedback-admin-card"><div class="feedback-admin-head"><div><span class="order-kicker">ORDER ${escapeHtml(entry.orderId)}</span><h3>${escapeHtml(entry.customerName || "Customer")}</h3></div><span class="feedback-admin-rating" aria-label="${Number(entry.rating) || 0} out of 5 stars">${"★".repeat(Math.max(0, Math.min(5, Number(entry.rating) || 0)))}${"☆".repeat(5 - Math.max(0, Math.min(5, Number(entry.rating) || 0)))}</span></div><p>${escapeHtml(entry.comment || "No written comment.")}</p><small>${escapeHtml(order?.pickupSlot || "Pickup details unavailable")} · ${escapeHtml(dateLabel)}</small></article>`; }).join("")}</div>` : `<section class="table-card"><p class="admin-empty">Feedback from collected orders will appear here.</p></section>`}`;
 }
 
 function renderStudents() {
@@ -623,14 +640,14 @@ function renderAnalytics() {
     const key = p.paymentMethod || "Other";
     revenueByMethod.set(key, (revenueByMethod.get(key) || 0) + (Number(p.amount) || 0));
   });
-  const paidTotal = payments.filter(p => p.paymentStatus === "Paid").reduce((s, p) => s + (Number(p.amount) || 0), 0);
+  const paidTotal = payments.filter(p => ["Simulated", "Paid"].includes(p.paymentStatus)).reduce((s, p) => s + (Number(p.amount) || 0), 0);
   const pendingTotal = payments.filter(p => p.paymentStatus === "Pending").reduce((s, p) => s + (Number(p.amount) || 0), 0);
 
   content.innerHTML = `<div id="adminNotice" class="admin-notice" hidden></div>
     <div class="admin-title"><div><h1>Analytics</h1><small>Live insights computed from Firestore collections</small></div></div>
     <div class="stat-grid">
       <div class="stat-card"><div class="stat-card-head"><span>Total orders</span><i data-lucide="clipboard-list"></i></div><strong>${orders.length}</strong><small>All time</small></div>
-      <div class="stat-card"><div class="stat-card-head"><span>Paid volume</span><i data-lucide="indian-rupee"></i></div><strong>${rupees(paidTotal)}</strong><small>Demo UPI & Card</small></div>
+      <div class="stat-card"><div class="stat-card-head"><span>Recorded order value</span><i data-lucide="indian-rupee"></i></div><strong>${rupees(paidTotal)}</strong><small>Simulated UPI & Card</small></div>
       <div class="stat-card"><div class="stat-card-head"><span>Legacy pending payments</span><i data-lucide="wallet"></i></div><strong>${rupees(pendingTotal)}</strong><small>Existing records only</small></div>
       <div class="stat-card"><div class="stat-card-head"><span>Menu items</span><i data-lucide="utensils"></i></div><strong>${menuItems.length}</strong><small>${menuItems.filter(i => i.available && i.stock > 0).length} in stock</small></div>
     </div>
@@ -729,6 +746,7 @@ function showPanel(panel) {
     menu: renderMenu,
     slots: renderSlots,
     payments: renderPayments,
+    feedback: renderFeedback,
     students: renderStudents,
     analytics: renderAnalytics,
     settings: renderSettings
@@ -949,6 +967,12 @@ onAuthStateChanged(auth, async user => {
         if (activePanel === "overview") renderOverview();
         if (activePanel === "analytics") renderAnalytics();
       }, error => notify(`Could not read payments: ${error.message}`, true))
+    );
+    unsubscribers.push(
+      onSnapshot(collection(db, "feedback"), snapshot => {
+        feedbackItems = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
+        if (activePanel === "feedback") renderFeedback();
+      }, error => notify(`Could not read customer feedback: ${error.message}`, true))
     );
     unsubscribers.push(
       onSnapshot(collection(db, "users"), snapshot => {

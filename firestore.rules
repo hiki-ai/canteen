@@ -248,8 +248,8 @@ service cloud.firestore {
         && request.resource.data.totalAmount is int
         && request.resource.data.totalAmount > 0
         && request.resource.data.totalAmount == orderTotal(request.resource.data.items)
-        && request.resource.data.paymentMethod in ['Demo UPI', 'Demo Card']
-        && request.resource.data.paymentStatus == 'Paid'
+        && request.resource.data.paymentMethod in ['UPI', 'Card']
+        && request.resource.data.paymentStatus == 'Simulated'
         && request.resource.data.status == 'Order Placed'
         && request.resource.data.isDemo == true
         && (
@@ -351,8 +351,8 @@ service cloud.firestore {
         && orderAfter(paymentId).totalAmount == request.resource.data.amount
         && orderAfter(paymentId).paymentMethod == request.resource.data.paymentMethod
         && orderAfter(paymentId).paymentStatus == request.resource.data.paymentStatus
-        && request.resource.data.paymentMethod in ['Demo UPI', 'Demo Card']
-        && request.resource.data.paymentStatus == 'Paid'
+        && request.resource.data.paymentMethod in ['UPI', 'Card']
+        && request.resource.data.paymentStatus == 'Simulated'
         && request.resource.data.transactionId is string;
       allow read: if isAdmin() || (
         signedIn() && resource.data.userId == request.auth.uid
@@ -370,7 +370,21 @@ service cloud.firestore {
 
     match /feedback/{feedbackId} {
       allow create: if signedIn()
-        && request.resource.data.userId == request.auth.uid;
+        && feedbackId == request.resource.data.orderId
+        && request.resource.data.keys().hasOnly([
+          'orderId', 'userId', 'customerName', 'rating', 'comment', 'createdAt'
+        ])
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.customerName is string
+        && request.resource.data.customerName.size() > 0
+        && request.resource.data.rating is int
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5
+        && request.resource.data.comment is string
+        && request.resource.data.comment.size() <= 500
+        && request.resource.data.createdAt is timestamp
+        && get(/databases/$(database)/documents/orders/$(feedbackId)).data.userId == request.auth.uid
+        && get(/databases/$(database)/documents/orders/$(feedbackId)).data.status == 'Collected';
       allow read: if isAdmin() || (
         signedIn() && resource.data.userId == request.auth.uid
       );
