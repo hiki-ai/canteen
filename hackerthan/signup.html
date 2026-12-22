@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#12372A">
+  <title>Create account · BVC Canteen</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/main.css">
+  <link rel="stylesheet" href="css/auth.css">
+</head>
+<body>
+  <main class="auth-layout signup-layout">
+    <section class="auth-visual">
+      <a class="brand auth-brand" href="index.html"><span class="brand-mark"><span>B</span></span><span><strong>BVC Canteen</strong><small>Bapatla Engineering College</small></span></a>
+      <div class="auth-message"><span class="eyebrow"><i class="eyebrow-dot"></i> Built for your campus break</span><h1>Your food,<br><em>on your time.</em></h1><p>Join your campus canteen and turn a ten-minute break into time well spent.</p></div>
+      <img src="https://images.unsplash.com/photo-1563379926898-05f4575a45d8?auto=format&fit=crop&w=1200&q=88" alt="Fresh biryani ready to serve">
+    </section>
+    <section class="auth-content">
+      <form class="auth-form signup-form" id="signupForm">
+        <div class="auth-mobile-brand"><a class="brand" href="index.html"><span class="brand-mark"><span>B</span></span><span><strong>BVC Canteen</strong><small>Bapatla Engineering College</small></span></a></div>
+        <div class="auth-heading"><span class="eyebrow">Customer account</span><h2>Create your account</h2><p>Choose your account type to get started.</p></div>
+        <div class="auth-error" id="authError" role="alert" aria-live="polite"></div>
+        <label class="auth-field"><span>Account type</span><select name="accountType" id="accountType" required><option value="student" selected>Student</option><option value="customer">Other customer</option></select></label>
+        <div class="auth-field-grid" id="studentFields">
+          <label class="auth-field"><span>Full name</span><input name="fullName" autocomplete="name" placeholder="Your full name" required maxlength="80"></label>
+          <label class="auth-field"><span>Roll number</span><input name="rollNumber" autocomplete="off" placeholder="e.g. 24A01A0001" required maxlength="24"></label>
+          <label class="auth-field"><span>Department</span><select name="department" required><option value="" disabled selected>Select department</option><option>CSE</option><option>ECE</option><option>EEE</option><option>Mechanical</option><option>Civil</option><option>Other</option></select></label>
+          <label class="auth-field"><span>Year</span><select name="year" required><option value="" disabled selected>Select year</option><option>1st Year</option><option>2nd Year</option><option>3rd Year</option><option>4th Year</option></select></label>
+        </div>
+        <div class="auth-field-grid" id="customerFields" hidden>
+          <label class="auth-field"><span>Full name</span><input name="customerName" autocomplete="name" placeholder="Your full name" maxlength="80"></label>
+          <label class="auth-field"><span>Phone number</span><input name="phone" type="tel" autocomplete="tel" inputmode="numeric" placeholder="10-digit mobile number" pattern="[0-9+() -]{10,18}" maxlength="18"></label>
+        </div>
+        <label class="auth-field"><span>Email address</span><input name="email" type="email" autocomplete="email" placeholder="you@college.edu" required></label>
+        <div class="auth-field-grid">
+          <label class="auth-field"><span>Password</span><input name="password" type="password" autocomplete="new-password" minlength="6" placeholder="At least 6 characters" required></label>
+          <label class="auth-field"><span>Confirm password</span><input name="confirmPassword" type="password" autocomplete="new-password" minlength="6" placeholder="Repeat password" required></label>
+        </div>
+        <button class="primary-btn auth-submit" type="submit"><span>Create account</span><span class="button-loader" aria-hidden="true"></span></button>
+        <p class="auth-switch">Already have an account? <a href="login.html">Sign in</a></p>
+      </form>
+    </section>
+  </main>
+  <script type="module">
+    import { createUserWithEmailAndPassword, updateProfile } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
+    import { doc, serverTimestamp, setDoc } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
+    import { auth, db } from "./js/firebase.js";
+
+    const form = document.getElementById("signupForm");
+    const errorBox = document.getElementById("authError");
+    const submit = form.querySelector(".auth-submit");
+    const accountType = document.getElementById("accountType");
+    const studentFields = document.getElementById("studentFields");
+    const customerFields = document.getElementById("customerFields");
+    let createdUser = null;
+
+    function updateAccountFields() {
+      const isStudent = accountType.value === "student";
+      studentFields.hidden = !isStudent;
+      customerFields.hidden = isStudent;
+      studentFields.querySelectorAll("input,select").forEach(field => { field.required = isStudent; });
+      customerFields.querySelectorAll("input").forEach(field => {
+        field.required = !isStudent;
+        if (isStudent) field.value = "";
+      });
+    }
+    accountType.addEventListener("change", updateAccountFields);
+    updateAccountFields();
+
+    function friendlyError(error) {
+      return ({
+        "auth/email-already-in-use": "An account already exists for this email. Sign in instead.",
+        "auth/invalid-email": "Enter a valid email address.",
+        "auth/weak-password": "Choose a stronger password with at least 6 characters.",
+        "auth/operation-not-allowed": "Email/password sign-up is not enabled in Firebase Authentication.",
+        "auth/network-request-failed": "Network error. Check your connection and try again."
+      })[error.code] || error.message || "Account creation failed. Please try again.";
+    }
+
+    form.onsubmit = async event => {
+      event.preventDefault();
+      errorBox.classList.remove("success");
+      errorBox.textContent = "";
+      const isStudent = accountType.value === "student";
+      const fullName = (isStudent ? form.fullName.value : form.customerName.value).trim();
+      const phoneDigits = form.phone.value.replace(/\D/g, "").replace(/^91(?=\d{10}$)/, "");
+      if (!fullName) {
+        errorBox.textContent = "Enter your full name.";
+        return;
+      }
+      if (!isStudent && !/^\d{10}$/.test(phoneDigits)) {
+        errorBox.textContent = "Enter a valid 10-digit mobile number.";
+        form.phone.focus();
+        return;
+      }
+      const profile = {
+        fullName,
+        accountType: isStudent ? "student" : "customer",
+        email: createdUser?.email || form.email.value.trim(),
+        role: "student",
+        favorites: [],
+        createdAt: serverTimestamp()
+      };
+      if (isStudent) {
+        profile.rollNumber = form.rollNumber.value.trim();
+        profile.department = form.department.value;
+        profile.year = form.year.value;
+      } else {
+        profile.phone = phoneDigits;
+      }
+      if (form.password.value !== form.confirmPassword.value) {
+        errorBox.textContent = "Passwords do not match.";
+        form.confirmPassword.focus();
+        return;
+      }
+      submit.disabled = true;
+      submit.classList.add("loading");
+      try {
+        if (!createdUser) {
+          const credential = await createUserWithEmailAndPassword(auth, form.email.value.trim(), form.password.value);
+          createdUser = credential.user;
+        }
+        if (createdUser.displayName !== fullName) await updateProfile(createdUser, { displayName: fullName });
+        profile.email = createdUser.email;
+        await setDoc(doc(db, "users", createdUser.uid), profile);
+        location.replace("index.html");
+      } catch (error) {
+        errorBox.textContent = createdUser
+          ? "Your Firebase login was created, but saving your customer profile failed. Check that Firestore is enabled and its rules are deployed, then select Create account again to retry."
+          : friendlyError(error);
+        submit.disabled = false;
+        submit.classList.remove("loading");
+      }
+    };
+  </script>
+</body>
+</html>

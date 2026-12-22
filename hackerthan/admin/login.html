@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Admin sign in · BVC Canteen</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../css/main.css">
+  <link rel="stylesheet" href="../css/auth.css">
+  <link rel="stylesheet" href="../css/admin.css">
+</head>
+<body>
+  <main class="admin-login-page">
+    <form class="admin-login-form" id="adminLoginForm">
+      <a class="brand" href="../index.html"><span class="brand-mark"><span>B</span></span><span><strong>BVC Canteen</strong><small>Administrator access</small></span></a>
+      <div class="auth-heading"><span class="eyebrow">Restricted area</span><h2>Admin sign in</h2><p>Use an account whose Firestore user profile has the admin role.</p></div>
+      <div class="auth-error" id="adminAuthError" role="alert" aria-live="polite"></div>
+      <label class="auth-field"><span>Email address</span><input name="email" type="email" autocomplete="username" required></label>
+      <label class="auth-field"><span>Password</span><input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="primary-btn auth-submit" type="submit">Sign in as administrator</button>
+      <p class="auth-switch"><a href="../login.html">Customer sign in</a></p>
+    </form>
+  </main>
+  <script type="module">
+    import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
+    import { doc, getDoc } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
+    import { auth, db } from "../js/firebase.js";
+
+    const form = document.getElementById("adminLoginForm");
+    const errorBox = document.getElementById("adminAuthError");
+    const submit = form.querySelector("button[type='submit']");
+
+    if (new URLSearchParams(location.search).get("denied") === "1") {
+      errorBox.textContent = "Access denied. This account does not have role = admin in its Firestore users profile.";
+    }
+
+    async function hasAdminRole(user) {
+      const profile = await getDoc(doc(db, "users", user.uid));
+      return profile.exists() && profile.data().role === "admin";
+    }
+
+    onAuthStateChanged(auth, async user => {
+      if (!user) return;
+      try {
+        if (await hasAdminRole(user)) location.replace("index.html");
+        else {
+          errorBox.innerHTML = `This account does not have role = admin in its Firestore users profile. <button type="button" class="text-link" id="switchAdminAccount">Sign out</button>`;
+          document.getElementById("switchAdminAccount")?.addEventListener("click", () => signOut(auth));
+        }
+      } catch (error) {
+        errorBox.textContent = `Could not read the Firestore profile: ${error.message}`;
+      }
+    });
+
+    form.onsubmit = async event => {
+      event.preventDefault();
+      errorBox.textContent = "";
+      submit.disabled = true;
+      try {
+        const credential = await signInWithEmailAndPassword(auth, form.email.value.trim(), form.password.value);
+          if (!(await hasAdminRole(credential.user))) {
+            throw new Error("Admin access denied. Set this user's Firestore profile role to admin, then try again.");
+        }
+        location.replace("index.html");
+      } catch (error) {
+        errorBox.textContent = error.message || "Administrator sign-in failed.";
+        submit.disabled = false;
+      }
+    };
+  </script>
+</body>
+</html>
