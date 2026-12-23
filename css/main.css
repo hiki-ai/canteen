@@ -87,3 +87,50 @@ body.dark{--bg:#111813;--surface:#18211b;--text:#edf5ef;--muted:#a8b4ac;--border
 .dark .slot-alert-banner{background:#2f1919;border-color:#5c2828;color:#fecaca}
 .dark .slot-alert-banner span{color:#fca5a5}
 @media(max-width:600px){.break-choice-grid{grid-template-columns:1fr}.slot-grid{grid-template-columns:1fr}}
+
+
+/* Realistic UPI & Card demo payment flow */
+.checkout-flow-note{display:flex;align-items:center;justify-content:center;gap:6px;margin:10px 0;padding:8px 10px;border-radius:10px;background:#f4faf6;border:1px solid #d7ebdc;color:#14532d;font-size:10px;font-weight:800}
+.demo-qr-lg{grid-template-columns:repeat(9,1fr);width:118px;height:118px;flex:0 0 118px;gap:2px;padding:7px}
+.demo-card-form{display:grid;gap:10px;margin-top:14px;padding:14px;border:1px solid var(--border);border-radius:15px;background:var(--surface)}
+.demo-card-form-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.demo-card-form-head small{color:var(--muted);font-size:11px;font-weight:700}
+.demo-card-form label{display:grid;gap:5px;font-size:11px;font-weight:700;color:var(--muted)}
+.demo-card-form input{height:42px;padding:0 12px;border:1px solid var(--border);border-radius:10px;background:var(--bg);color:var(--text);font-size:13px;font-weight:600}
+.demo-card-form input:focus{outline:2px solid rgba(21,128,61,.25);border-color:var(--primary)}
+.demo-card-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.payment-modal-dialog{width:min(460px,calc(100vw - 24px));max-height:90vh;overflow:auto;padding:22px;border:1px solid var(--border);border-radius:20px;background:var(--surface);color:var(--text);box-shadow:0 24px 80px rgba(0,0,0,.28)}
+.payment-modal-dialog::backdrop{background:rgba(12,24,16,.58);backdrop-filter:blur(3px)}
+.payment-modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:14px}
+.payment-modal-head h2{margin:2px 0 0;font-size:22px}
+.checkout-steps-bar{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:16px;padding:10px;border-radius:13px;background:#f4f7f4}
+.checkout-step-item{display:flex;flex-direction:column;align-items:center;gap:5px;font-size:10px;font-weight:700;color:var(--muted);text-align:center}
+.checkout-step-dot{width:24px;height:24px;border-radius:50%;background:#dfe5df;color:#4b5563;display:grid;place-items:center;font-size:11px;font-weight:800}
+.checkout-step-item.active{color:var(--primary)}
+.checkout-step-item.active .checkout-step-dot{background:var(--primary);color:#fff;box-shadow:0 0 0 4px rgba(21,128,61,.16)}
+.checkout-step-item.done{color:#15803d}
+.checkout-step-item.done .checkout-step-dot{background:#16a34a;color:#fff}
+.upi-slot-reserved-banner{display:flex;align-items:center;gap:8px;padding:10px 12px;margin-bottom:14px;border-radius:11px;background:#eaf7ee;color:#14532d;font-size:12px}
+.upi-slot-reserved-banner svg{width:17px;height:17px;color:#16a34a;flex-shrink:0}
+.upi-modal-qr-box{display:flex;flex-direction:column;align-items:center;gap:10px;padding:16px;border:1px solid var(--border);border-radius:16px;background:linear-gradient(180deg,#fff,#f4faf6);text-align:center}
+.upi-modal-merchant{display:grid;gap:2px}
+.upi-modal-merchant strong{font-size:14px}
+.upi-modal-merchant span{font-size:12px;color:var(--primary);font-weight:700}
+.upi-modal-merchant small{font-size:10px;color:var(--muted)}
+.upi-app-section{margin-top:14px;display:grid;gap:8px;text-align:center}
+.upi-app-section small{color:var(--muted);font-size:11px}
+.upi-apps-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.upi-app-btn{height:38px;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--text);font-size:11px;font-weight:800;transition:.15s}
+.upi-app-btn:hover{border-color:var(--primary);background:#eef6f0;color:var(--primary)}
+.upi-redirect-state{display:grid;justify-items:center;gap:10px;padding:24px 12px;text-align:center}
+.upi-redirect-state p{margin:0;font-size:13px;line-height:1.5}
+.upi-redirect-state small{color:var(--muted);font-size:11px}
+.upi-spinner{width:40px;height:40px;border:4px solid #dcebe0;border-top-color:var(--primary);border-radius:50%;animation:bvc-spin .85s linear infinite}
+.payment-modal-actions{display:grid;gap:10px;justify-items:center;margin-top:16px}
+@keyframes bvc-spin{to{transform:rotate(360deg)}}
+.dark .checkout-flow-note{background:#1d3224;border-color:#2f5c3e;color:#bbf7d0}
+.dark .checkout-steps-bar{background:#202b24}
+.dark .upi-modal-qr-box{background:#1b251e}
+.dark .upi-slot-reserved-banner{background:#1d3224;color:#bbf7d0}
+.dark .upi-app-btn{background:#1f2a22;color:var(--text)}
+.dark .demo-card-form input{background:#141c17}

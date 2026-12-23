@@ -358,12 +358,10 @@ function openSlotBookingsModal(slot) {
     const itemsText = Object.values(order.items || {})
       .map(item => `${escapeHtml(item.name)} × ${item.quantity}`)
       .join(", ");
-    const phone = order.customerPhone
-      ? `<a href="tel:${escapeHtml(order.customerPhone)}">${escapeHtml(order.customerPhone)}</a>`
-      : "No phone";
+    const contact = resolveOrderContact(order);
     return `<tr>
       <td><strong>#${escapeHtml(token(order))}</strong></td>
-      <td><div>${escapeHtml(order.customerName || order.studentName || "Customer")}</div><small>${phone}</small></td>
+      <td><div>${escapeHtml(order.customerName || order.studentName || "Customer")}</div><small>${contact.markup}</small></td>
       <td>${itemsText || "—"}</td>
       <td><span class="availability-pill ${ACTIVE_ORDER_STATUSES.includes(order.status) ? "" : "disabled"}">${escapeHtml(order.status)}</span></td>
       <td>${rupees(order.totalAmount || 0)}</td>
@@ -633,9 +631,51 @@ function renderOverview() {
   icons();
 }
 
+function resolveOrderContact(order) {
+  const userProfile = students.find(item => item.id === order.userId);
+  const phone = String(order.customerPhone || userProfile?.phone || "").trim();
+  if (phone) {
+    return {
+      type: "phone",
+      text: phone,
+      markup: `<a class="order-customer-phone" href="tel:${escapeHtml(phone)}">${escapeHtml(phone)}</a>`
+    };
+  }
+  const roll = String(order.customerRollNumber || userProfile?.rollNumber || "").trim();
+  if (roll) {
+    return {
+      type: "pin",
+      text: `PIN: ${roll}`,
+      markup: `<span class="order-customer-pin">PIN: ${escapeHtml(roll)}</span>`
+    };
+  }
+  return {
+    type: "none",
+    text: "No phone / PIN",
+    markup: `<span class="order-customer-phone">No phone / PIN</span>`
+  };
+}
+
+function resolveOrderBreakName(order) {
+  const explicit = String(order.breakName || "").trim();
+  if (explicit) return explicit;
+  const matchedSlot = slots.find(item => item.id === order.pickupSlotId);
+  if (matchedSlot?.breakName) return matchedSlot.breakName;
+  const label = String(order.pickupSlot || "").toLowerCase();
+  if (label.includes("morning")) return "Morning Break";
+  if (label.includes("lunch")) return "Lunch Break";
+  if (/\b11:(3\d|4\d)\s*am\b/i.test(label)) return "Morning Break";
+  if (/\b(12:\d\d|1:[0-3]\d)\s*pm\b/i.test(label)) return "Lunch Break";
+  return "";
+}
+
 function renderOrderTable(list) {
   if (!list.length) return `<p class="admin-empty">No Firestore orders yet.</p>`;
-  return `<table class="admin-table"><thead><tr><th>Token</th><th>Pickup</th><th>Status</th><th>Total</th></tr></thead><tbody>${list.map(order => `<tr><td>${escapeHtml(token(order))}</td><td>${escapeHtml(order.pickupSlot || "")}</td><td>${escapeHtml(order.status)}</td><td>${rupees(order.totalAmount || 0)}</td></tr>`).join("")}</tbody></table>`;
+  return `<table class="admin-table"><thead><tr><th>Token</th><th>Customer</th><th>Break</th><th>Pickup</th><th>Status</th><th>Total</th></tr></thead><tbody>${list.map(order => {
+    const contact = resolveOrderContact(order);
+    const breakName = resolveOrderBreakName(order);
+    return `<tr><td>${escapeHtml(token(order))}</td><td><div>${escapeHtml(order.customerName || order.studentName || "Customer")}</div><small>${contact.markup}</small></td><td>${breakName ? `<span class="order-break-pill ${breakName.toLowerCase().includes("lunch") ? "lunch" : "morning"}">${escapeHtml(breakName)}</span>` : "—"}</td><td>${escapeHtml(order.pickupSlot || "")}</td><td>${escapeHtml(order.status)}</td><td>${rupees(order.totalAmount || 0)}</td></tr>`;
+  }).join("")}</tbody></table>`;
 }
 
 function renderOrders() {
@@ -652,11 +692,13 @@ function renderOrders() {
       const canReject = ["Order Placed", "Confirmed"].includes(status);
       const contents = Object.values(order.items || {}).map(item => `${escapeHtml(item.name)} × ${item.quantity}`).join("<br>");
       const customerName = order.customerName || order.studentName || "Customer";
-      const phoneMarkup = order.customerPhone
-        ? `<a class="order-customer-phone" href="tel:${escapeHtml(order.customerPhone)}">${escapeHtml(order.customerPhone)}</a>`
-        : `<span class="order-customer-phone">No phone provided</span>`;
+      const contact = resolveOrderContact(order);
+      const breakName = resolveOrderBreakName(order);
+      const breakPill = breakName
+        ? `<span class="order-break-pill ${breakName.toLowerCase().includes("lunch") ? "lunch" : "morning"}">${escapeHtml(breakName)}</span>`
+        : "";
       const paymentMethod = paymentMethodLabel(order.paymentMethod);
-      return `<article class="order-ticket" data-order-card="${escapeHtml(order.id)}"><div class="order-ticket-heading"><strong>Order ${escapeHtml(token(order))}</strong><span>${rupees(order.totalAmount || 0)}</span></div><div class="order-customer-info"><b>${escapeHtml(customerName)}</b>${phoneMarkup}</div><small class="order-ticket-id">Order ID: ${escapeHtml(order.id)}</small><p>${contents}<br>${escapeHtml(order.pickupSlot || "")}</p><small>${escapeHtml(paymentMethod)} · ${escapeHtml(order.paymentStatus)}</small>${canReject ? `<button class="admin-reject" data-reject="${escapeHtml(order.id)}">Reject & release stock</button>` : ""}<div class="ticket-actions">${next ? `<button data-advance="${escapeHtml(order.id)}" data-status="${escapeHtml(next)}">${escapeHtml(next)}</button>` : ""}</div></article>`;
+      return `<article class="order-ticket" data-order-card="${escapeHtml(order.id)}"><div class="order-ticket-heading"><strong>Order ${escapeHtml(token(order))}</strong><span>${rupees(order.totalAmount || 0)}</span></div><div class="order-customer-info"><b>${escapeHtml(customerName)}</b>${contact.markup}</div><small class="order-ticket-id">Order ID: ${escapeHtml(order.id)}</small><p>${contents}<br>${breakPill}${breakPill ? " " : ""}${escapeHtml(order.pickupSlot || "")}</p><small>${escapeHtml(paymentMethod)} · ${escapeHtml(order.paymentStatus)}</small>${canReject ? `<button class="admin-reject" data-reject="${escapeHtml(order.id)}">Reject & release stock</button>` : ""}<div class="ticket-actions">${next ? `<button data-advance="${escapeHtml(order.id)}" data-status="${escapeHtml(next)}">${escapeHtml(next)}</button>` : ""}</div></article>`;
     }).join("")}</section>`;
   }).join("");
   content.innerHTML = `<div id="adminNotice" class="admin-notice" hidden></div><div class="admin-title"><div><h1>Live order board</h1><small>Changes sync from Firestore snapshots</small></div><div class="admin-order-actions"><button id="reconcileQueue" class="admin-primary">Reconcile public queue</button><button id="deleteAllOrders" class="admin-danger" ${orders.length ? "" : "disabled"}>Delete all orders</button></div></div><div class="kanban">${columns}</div>`;
@@ -1347,6 +1389,8 @@ onAuthStateChanged(auth, async user => {
       onSnapshot(collection(db, "users"), snapshot => {
         students = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
         if (activePanel === "students") renderStudents();
+        if (activePanel === "orders") renderOrders();
+        if (activePanel === "overview") renderOverview();
       }, error => notify(`Could not read student accounts: ${error.message}`, true))
     );
     showPanel(activePanel);

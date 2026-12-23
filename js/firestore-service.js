@@ -121,7 +121,7 @@ export async function publishPublicQueue(orders, options = {}) {
   return nextState;
 }
 
-export async function placeFirestoreOrder({ userId, customerName, customerPhone = "", cart, slotId, paymentMethod }) {
+export async function placeFirestoreOrder({ userId, customerName, customerPhone = "", customerRollNumber = "", cart, slotId, paymentMethod }) {
   const mergedMap = new Map();
   cart.forEach(item => {
     if (!item?.id) return;
@@ -225,10 +225,14 @@ export async function placeFirestoreOrder({ userId, customerName, customerPhone 
     }
     const paymentStatus = "Simulated";
     const timestamp = serverTimestamp();
+    const cleanRoll = typeof customerRollNumber === "string" ? customerRollNumber.trim() : "";
+    const slotBreakName = typeof slot.breakName === "string" ? slot.breakName.trim() : "";
     transaction.set(orderRef, {
       userId,
       customerName,
       customerPhone,
+      customerRollNumber: cleanRoll,
+      breakName: slotBreakName,
       items: orderItems,
       prepMinutes,
       tokenSequence,
@@ -277,6 +281,7 @@ export async function placeFirestoreOrder({ userId, customerName, customerPhone 
       id: orderRef.id,
       tokenSequence,
       slot: slot.label,
+      breakName: slotBreakName,
       payment: paymentMethod,
       total: totalAmount,
       status: "Order Placed",

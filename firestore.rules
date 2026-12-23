@@ -275,10 +275,13 @@ service cloud.firestore {
       allow create: if signedIn()
         && orderId.matches('^[0-9]{5}$')
         && request.resource.data.keys().hasOnly([
-          'userId', 'customerName', 'customerPhone', 'items', 'prepMinutes', 'tokenSequence',
+          'userId', 'customerName', 'customerPhone', 'customerRollNumber', 'breakName',
+          'items', 'prepMinutes', 'tokenSequence',
           'pickupSlotId', 'pickupSlot', 'totalAmount', 'paymentMethod',
           'paymentStatus', 'status', 'isDemo', 'createdAt', 'updatedAt'
         ])
+        && (!('customerRollNumber' in request.resource.data) || request.resource.data.customerRollNumber is string)
+        && (!('breakName' in request.resource.data) || request.resource.data.breakName is string)
         && request.resource.data.userId == request.auth.uid
         && request.resource.data.customerName is string
         && request.resource.data.customerName.size() > 0

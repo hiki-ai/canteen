@@ -441,7 +441,7 @@ function renderCheckout() {
         ? `<div class="slot-tip-banner"><span>Next recommended slot is in <strong>${escapeHtml(recommended.slot.breakName)}</strong> (${escapeHtml(slotTimeLabel(recommended.slot))}).</span><button type="button" class="text-button" data-break-choice="${escapeHtml(recommended.breakKey)}">Switch</button></div>`
         : "";
 
-  document.getElementById("mainContent").innerHTML = `<div class="checkout-page"><div class="checkout-heading"><span class="checkout-kicker">Secure checkout preview</span><h1 class="page-title">Almost yours.</h1><p>Select your break first, then choose an available pickup time (prep time: ${prepMinutes} min).</p></div>${isOpen ? "" : `<div class="empty-state" style="padding:20px 0 10px"><h2>Canteen is currently closed</h2><p>New orders are paused until an administrator re-opens the canteen.</p></div>`}<div class="checkout-layout"><div><section class="slot-panel"><div class="checkout-section-heading"><span class="checkout-section-icon"><i data-lucide="clock-3"></i></span><div><h3>1. Choose break</h3><p>Today’s fixed daily breaks · Asia/Kolkata (IST)</p></div></div><div class="break-choice-grid">${breakCardsMarkup}</div>${allClosedBanner}<div class="slot-step-divider"><h3>2. Choose ${escapeHtml(currentBreakMeta.name)} slot</h3><small>Eating time ${escapeHtml(currentBreakMeta.eatingLabel)} is reserved for eating.</small></div><div class="slot-grid">${slotCardsMarkup}</div></section><section class="payment-panel" id="paymentPanel" style="margin-top:12px"><div class="checkout-section-heading"><span class="checkout-section-icon"><i data-lucide="credit-card"></i></span><div><h3>Payment method</h3><p>Preview checkout only. No real payment is processed.</p></div></div><div class="payment-method-grid">${[["UPI", "qr-code", "UPI QR"], ["Card", "credit-card", "Credit or debit card"]].map(([val, icon, label]) => `<button class="payment-option ${checkoutPaymentMethod === val ? "selected" : ""}" data-payment="${escapeHtml(val)}"><i data-lucide="${icon}"></i><strong>${escapeHtml(label)}</strong><span></span></button>`).join("")}</div><div class="payment-preview" id="paymentPreview"></div></section></div><aside class="summary-card checkout-summary"><span class="summary-label">Order total</span><strong class="checkout-total">${rupees(subtotal)}</strong><div class="summary-row"><span>Items</span><strong>${cart.reduce((n, i) => n + i.qty, 0)}</strong></div><div class="summary-row"><span>Break</span><strong>${selectedSlot ? escapeHtml(selectedSlot.breakName || currentBreakMeta.name) : "—"}</strong></div><div class="summary-row"><span>Pickup</span><strong id="summaryPickupLabel">${selectedSlot ? escapeHtml(slotTimeLabel(selectedSlot)) : "Unavailable"}</strong></div><button class="checkout-btn" id="placeOrder" ${selectedSlot && isOpen ? "" : "disabled"}>${!isOpen ? "Canteen closed" : selectedSlot ? `Confirm order · ${rupees(subtotal)}` : feasibleAll.length ? "Select an available break" : "All slots full or closed"}</button><small class="payment-disclaimer">This prototype does not connect to UPI or a card processor.</small></aside></div></div>`;
+  document.getElementById("mainContent").innerHTML = `<div class="checkout-page"><div class="checkout-heading"><span class="checkout-kicker">Secure checkout preview</span><h1 class="page-title">Almost yours.</h1><p>Select your break first, then choose an available pickup time (prep time: ${prepMinutes} min).</p></div>${isOpen ? "" : `<div class="empty-state" style="padding:20px 0 10px"><h2>Canteen is currently closed</h2><p>New orders are paused until an administrator re-opens the canteen.</p></div>`}<div class="checkout-layout"><div><section class="slot-panel"><div class="checkout-section-heading"><span class="checkout-section-icon"><i data-lucide="clock-3"></i></span><div><h3>1. Choose break</h3><p>Today’s fixed daily breaks · Asia/Kolkata (IST)</p></div></div><div class="break-choice-grid">${breakCardsMarkup}</div>${allClosedBanner}<div class="slot-step-divider"><h3>2. Choose ${escapeHtml(currentBreakMeta.name)} slot</h3><small>Eating time ${escapeHtml(currentBreakMeta.eatingLabel)} is reserved for eating.</small></div><div class="slot-grid">${slotCardsMarkup}</div></section><section class="payment-panel" id="paymentPanel" style="margin-top:12px"><div class="checkout-section-heading"><span class="checkout-section-icon"><i data-lucide="credit-card"></i></span><div><h3>3. Payment method</h3><p>Realistic demo checkout. No real money is charged.</p></div></div><div class="payment-method-grid">${[["UPI", "qr-code", "UPI App / QR"], ["Card", "credit-card", "Credit / Debit Card"]].map(([val, icon, label]) => `<button type="button" class="payment-option ${checkoutPaymentMethod === val ? "selected" : ""}" data-payment="${escapeHtml(val)}"><i data-lucide="${icon}"></i><strong>${escapeHtml(label)}</strong><span></span></button>`).join("")}</div><div class="payment-preview" id="paymentPreview"></div></section></div><aside class="summary-card checkout-summary"><span class="summary-label">Order total</span><strong class="checkout-total">${rupees(subtotal)}</strong><div class="summary-row"><span>Items</span><strong>${cart.reduce((n, i) => n + i.qty, 0)}</strong></div><div class="summary-row"><span>Break</span><strong id="summaryBreakLabel">${selectedSlot ? escapeHtml(selectedSlot.breakName || currentBreakMeta.name) : "—"}</strong></div><div class="summary-row"><span>Pickup</span><strong id="summaryPickupLabel">${selectedSlot ? escapeHtml(slotTimeLabel(selectedSlot)) : "Unavailable"}</strong></div><div class="checkout-flow-note"><span>1. Reserve slot</span>→<span>2. Pay</span>→<span>3. Confirmed</span></div><button class="checkout-btn" id="placeOrder" ${selectedSlot && isOpen ? "" : "disabled"}>${!isOpen ? "Canteen closed" : selectedSlot ? (checkoutPaymentMethod === "UPI" ? `Pay ${rupees(subtotal)} via UPI` : `Pay ${rupees(subtotal)} by Card`) : feasibleAll.length ? "Select an available break" : "All slots full or closed"}</button><small class="payment-disclaimer">Prototype demo checkout — no real payment is processed or card data saved.</small></aside></div></div>`;
   bindDynamic();
   if (window.lucide) lucide.createIcons();
 
@@ -466,60 +466,380 @@ function renderCheckout() {
     b.classList.add("selected");
     checkoutPaymentMethod = b.dataset.payment;
     renderPaymentPreview(subtotal);
+    const payBtn = document.getElementById("placeOrder");
+    if (payBtn && !payBtn.disabled) {
+      payBtn.textContent = checkoutPaymentMethod === "UPI"
+        ? `Pay ${rupees(subtotal)} via UPI`
+        : `Pay ${rupees(subtotal)} by Card`;
+    }
   });
   renderPaymentPreview(subtotal);
-  document.getElementById("placeOrder").onclick = async event => {
+  document.getElementById("placeOrder").onclick = async () => {
     if (!checkoutSlotId || canteenSettings.isOpen === false) return;
-    const button = event.currentTarget;
-    button.disabled = true;
-    button.textContent = "Checking stock & reserving…";
-    try {
-      const order = await placeFirestoreOrder({
-        userId: currentUser.uid,
-        customerName: profileData.fullName || currentUser.displayName || "Customer",
-        customerPhone: profileData.phone || "",
-        cart,
-        slotId: checkoutSlotId,
-        paymentMethod: checkoutPaymentMethod
-      });
-      order.token = order.id;
-      cart.length = 0;
-      checkoutSlotId = null;
-      checkoutBreakKey = null;
-      saveCart();
-      sessionStorage.setItem("bvc-last-order", JSON.stringify(order));
-      navigate("payment-success");
-    } catch (error) {
-      toast(error.message || "Could not place the order. Please try again.", "error");
-      button.disabled = false;
-      button.textContent = `Confirm order · ${rupees(subtotal)}`;
+    const chosenSlot = evaluated.find(entry => entry.slot.id === checkoutSlotId)?.slot;
+    if (!chosenSlot) {
+      toast("Selected pickup slot is no longer available. Please choose another.", "error");
+      renderCheckout();
+      return;
     }
+    if (checkoutPaymentMethod === "Card") {
+      const cardValidation = readAndValidateDemoCard();
+      if (!cardValidation.ok) {
+        toast(cardValidation.error, "error");
+        cardValidation.focusEl?.focus();
+        return;
+      }
+      // Wipe inputs immediately so card digits never linger in DOM/state.
+      clearDemoCardForm();
+      await runOrderConfirmationFlow({
+        slot: chosenSlot,
+        amount: subtotal,
+        paymentMethod: "Card",
+        paymentDetailLabel: `Card •••• ${cardValidation.last4}`
+      });
+      return;
+    }
+    openUpiPaymentModal({
+      slot: chosenSlot,
+      amount: subtotal
+    });
   };
+}
+
+function buildDemoQrHtml() {
+  const tiles = Array.from({ length: 81 }, (_, index) => {
+    const row = Math.floor(index / 9);
+    const col = index % 9;
+    const finder = (row < 3 && col < 3) || (row < 3 && col > 5) || (row > 5 && col < 3);
+    const filled = finder
+      ? row === 0 || row === 2 || row === 6 || row === 8 || col === 0 || col === 2 || col === 6 || col === 8
+        || (row === 1 && col === 1) || (row === 1 && col === 7) || (row === 7 && col === 1)
+      : ((row * 13 + col * 7 + row * col) % 5) < 2;
+    return `<i class="${filled ? "filled" : ""}"></i>`;
+  }).join("");
+  return `<div class="demo-qr demo-qr-lg" aria-hidden="true">${tiles}</div>`;
+}
+
+function formatCardNumber(value) {
+  return String(value || "").replace(/\D/g, "").slice(0, 16).replace(/(.{4})/g, "$1 ").trim();
+}
+
+function formatCardExpiry(value) {
+  const digits = String(value || "").replace(/\D/g, "").slice(0, 4);
+  if (digits.length <= 2) return digits;
+  return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+}
+
+function readAndValidateDemoCard() {
+  const nameEl = document.getElementById("demoCardName");
+  const numEl = document.getElementById("demoCardNumber");
+  const expEl = document.getElementById("demoCardExpiry");
+  const cvvEl = document.getElementById("demoCardCvv");
+  const name = String(nameEl?.value || "").trim();
+  const digits = String(numEl?.value || "").replace(/\D/g, "");
+  const expiry = String(expEl?.value || "").trim();
+  const cvv = String(cvvEl?.value || "").replace(/\D/g, "");
+
+  if (name.length < 2) return { ok: false, error: "Enter the cardholder name.", focusEl: nameEl };
+  if (digits.length !== 16) return { ok: false, error: "Enter a valid 16-digit card number.", focusEl: numEl };
+  const expMatch = /^(0[1-9]|1[0-2])\/(\d{2})$/.exec(expiry);
+  if (!expMatch) return { ok: false, error: "Enter expiry date as MM/YY.", focusEl: expEl };
+  if (cvv.length < 3 || cvv.length > 4) return { ok: false, error: "Enter a 3 or 4 digit CVV.", focusEl: cvvEl };
+  return { ok: true, last4: digits.slice(-4) };
+}
+
+function clearDemoCardForm() {
+  ["demoCardName", "demoCardNumber", "demoCardExpiry", "demoCardCvv"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = "";
+  });
+}
+
+function delay(ms) {
+  return new Promise(resolve => window.setTimeout(resolve, ms));
+}
+
+function createPaymentModal(title) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "payment-modal-dialog";
+  dialog.setAttribute("aria-label", title);
+  document.body.append(dialog);
+  return dialog;
+}
+
+function renderStepsBarHtml(activeStep, doneSteps = []) {
+  const labels = ["Slot Booked", "Payment", "Order Confirmed"];
+  return `<div class="checkout-steps-bar">${labels.map((label, idx) => {
+    const stepNum = idx + 1;
+    const isDone = doneSteps.includes(stepNum);
+    const isActive = activeStep === stepNum && !isDone;
+    return `<div class="checkout-step-item ${isDone ? "done" : ""} ${isActive ? "active" : ""}">
+      <span class="checkout-step-dot">${isDone ? "✓" : stepNum}</span>
+      <span>${escapeHtml(label)}</span>
+    </div>`;
+  }).join("")}</div>`;
+}
+
+function openUpiPaymentModal({ slot, amount }) {
+  const dialog = createPaymentModal("UPI Payment");
+  const slotRange = slotTimeLabel(slot);
+  const breakLabel = slot.breakName || "Fixed Break";
+
+  const showQrScreen = () => {
+    dialog.innerHTML = `<div class="payment-modal-head">
+        <div>
+          <span class="checkout-kicker">Demo UPI Checkout</span>
+          <h2>Pay ${rupees(amount)}</h2>
+        </div>
+        <button type="button" class="order-dialog-close" id="upiCloseBtn" aria-label="Cancel payment"><i data-lucide="x"></i></button>
+      </div>
+      ${renderStepsBarHtml(2, [1])}
+      <div class="upi-slot-reserved-banner">
+        <i data-lucide="check-circle-2"></i>
+        <span>Slot reserved: <strong>${escapeHtml(breakLabel)} · ${escapeHtml(slotRange)}</strong></span>
+      </div>
+      <div class="upi-modal-qr-box">
+        ${buildDemoQrHtml()}
+        <div class="upi-modal-merchant">
+          <strong>BVC Canteen (Demo)</strong>
+          <span>bvccanteen@demo</span>
+          <small>Visual demo QR — no real money charged</small>
+        </div>
+      </div>
+      <div class="upi-app-section">
+        <small>Or open a UPI app (simulated redirect):</small>
+        <div class="upi-apps-grid">
+          ${["GPay", "PhonePe", "Paytm", "BHIM"].map(app => `<button type="button" class="upi-app-btn" data-upi-app="${app}">${app}</button>`).join("")}
+        </div>
+      </div>
+      <div class="payment-modal-actions">
+        <button type="button" class="checkout-btn" id="upiPaidBtn">I’ve Paid · Back to Website</button>
+        <button type="button" class="text-button" id="upiCancelBtn">Cancel payment</button>
+      </div>`;
+    if (window.lucide) lucide.createIcons();
+
+    dialog.querySelector("#upiCloseBtn").onclick = () => dialog.close("cancel");
+    dialog.querySelector("#upiCancelBtn").onclick = () => dialog.close("cancel");
+    dialog.querySelector("#upiPaidBtn").onclick = async () => {
+      dialog.close("confirm");
+      await runOrderConfirmationFlow({
+        slot,
+        amount,
+        paymentMethod: "UPI",
+        paymentDetailLabel: "UPI App (Demo)"
+      });
+    };
+    dialog.querySelectorAll("[data-upi-app]").forEach(btn => {
+      btn.onclick = () => showAppRedirectScreen(btn.dataset.upiApp);
+    });
+  };
+
+  const showAppRedirectScreen = appName => {
+    dialog.innerHTML = `<div class="payment-modal-head">
+        <div>
+          <span class="checkout-kicker">Opening ${escapeHtml(appName)}</span>
+          <h2>Complete Payment</h2>
+        </div>
+        <button type="button" class="order-dialog-close" id="upiCloseBtn" aria-label="Cancel payment"><i data-lucide="x"></i></button>
+      </div>
+      ${renderStepsBarHtml(2, [1])}
+      <div class="upi-redirect-state">
+        <div class="upi-spinner" aria-hidden="true"></div>
+        <strong>Redirected to ${escapeHtml(appName)}</strong>
+        <p>Approve payment of <b>${rupees(amount)}</b> to <b>BVC Canteen (Demo)</b>, then return to this website to confirm your order.</p>
+        <small>Simulated app redirect for prototype testing — works on mobile & desktop.</small>
+      </div>
+      <div class="payment-modal-actions">
+        <button type="button" class="checkout-btn" id="upiReturnSuccess">Payment Done · Back to Website</button>
+        <button type="button" class="text-button" id="upiBackQr">← Back to QR code</button>
+      </div>`;
+    if (window.lucide) lucide.createIcons();
+    dialog.querySelector("#upiCloseBtn").onclick = () => dialog.close("cancel");
+    dialog.querySelector("#upiBackQr").onclick = showQrScreen;
+    dialog.querySelector("#upiReturnSuccess").onclick = async () => {
+      dialog.close("confirm");
+      await runOrderConfirmationFlow({
+        slot,
+        amount,
+        paymentMethod: "UPI",
+        paymentDetailLabel: `${appName} (Demo)`
+      });
+    };
+  };
+
+  dialog.addEventListener("close", () => dialog.remove());
+  showQrScreen();
+  dialog.showModal();
+}
+
+async function runOrderConfirmationFlow({ slot, amount, paymentMethod, paymentDetailLabel }) {
+  const dialog = createPaymentModal("Confirming order");
+  dialog.addEventListener("cancel", event => event.preventDefault());
+  const slotRange = slotTimeLabel(slot);
+  const breakLabel = slot.breakName || "Fixed Break";
+
+  const renderProgress = ({ activeStep, doneSteps, headline, detail, isError = false }) => {
+    dialog.innerHTML = `<div class="payment-modal-head">
+        <div>
+          <span class="checkout-kicker">${isError ? "Could not complete" : "Order Processing"}</span>
+          <h2>${escapeHtml(headline)}</h2>
+        </div>
+      </div>
+      ${renderStepsBarHtml(activeStep, doneSteps)}
+      <div class="upi-redirect-state ${isError ? "is-error" : ""}">
+        ${isError ? `<i data-lucide="alert-circle" style="width:42px;height:42px;color:#dc2626"></i>` : doneSteps.length === 3 ? `<i data-lucide="check-circle-2" style="width:48px;height:48px;color:#16a34a"></i>` : `<div class="upi-spinner" aria-hidden="true"></div>`}
+        <p>${escapeHtml(detail)}</p>
+        <small>${escapeHtml(breakLabel)} · ${escapeHtml(slotRange)} · ${escapeHtml(paymentDetailLabel)} · ${rupees(amount)}</small>
+      </div>
+      ${isError ? `<div class="payment-modal-actions"><button type="button" class="checkout-btn" id="flowRetryBtn">Back to Checkout</button></div>` : ""}`;
+    if (window.lucide) lucide.createIcons();
+  };
+
+  dialog.showModal();
+  try {
+    renderProgress({
+      activeStep: 1,
+      doneSteps: [],
+      headline: "Booking pickup slot…",
+      detail: `Checking live availability for ${breakLabel} (${slotRange}).`
+    });
+    await delay(450);
+
+    renderProgress({
+      activeStep: 2,
+      doneSteps: [1],
+      headline: "Confirming payment…",
+      detail: `Verifying ${paymentDetailLabel} payment of ${rupees(amount)}.`
+    });
+    await delay(700);
+
+    renderProgress({
+      activeStep: 3,
+      doneSteps: [1, 2],
+      headline: "Confirming order…",
+      detail: "Reserving slot, confirming payment & sending order to canteen admin."
+    });
+
+    const order = await placeFirestoreOrder({
+      userId: currentUser.uid,
+      customerName: profileData.fullName || currentUser.displayName || "Customer",
+      customerPhone: profileData.phone || "",
+      customerRollNumber: profileData.rollNumber || "",
+      cart,
+      slotId: slot.id,
+      paymentMethod
+    });
+
+    renderProgress({
+      activeStep: 3,
+      doneSteps: [1, 2, 3],
+      headline: "Order confirmed!",
+      detail: `Token #${order.id} confirmed and sent to the canteen kitchen.`
+    });
+    await delay(850);
+
+    order.token = order.id;
+    order.paymentLabel = paymentDetailLabel;
+    cart.length = 0;
+    checkoutSlotId = null;
+    checkoutBreakKey = null;
+    saveCart();
+    sessionStorage.setItem("bvc-last-order", JSON.stringify(order));
+    dialog.close();
+    dialog.remove();
+    navigate("payment-success");
+  } catch (error) {
+    renderProgress({
+      activeStep: 1,
+      doneSteps: [],
+      headline: "Order not placed",
+      detail: `${error.message || "Could not place the order."} No order was sent to the canteen.`,
+      isError: true
+    });
+    dialog.querySelector("#flowRetryBtn")?.addEventListener("click", () => {
+      dialog.close();
+      dialog.remove();
+      renderCheckout();
+    });
+  }
 }
 
 function renderPaymentPreview(amount) {
   const preview = document.getElementById("paymentPreview");
   if (!preview) return;
   if (checkoutPaymentMethod === "UPI") {
-    const qrTiles = Array.from({ length: 49 }, (_, index) => {
-      const row = Math.floor(index / 7);
-      const col = index % 7;
-      const finder = (row < 3 && col < 3) || (row < 3 && col > 3) || (row > 3 && col < 3);
-      const filled = finder
-        ? row === 0 || row === 2 || col === 0 || col === 2 || (row === 1 && col === 1)
-        : ((row * 11 + col * 7 + row * col) % 5) < 2;
-      return `<i class="${filled ? "filled" : ""}"></i>`;
-    }).join("");
-    preview.innerHTML = `<div class="upi-preview"><div class="demo-qr" aria-hidden="true">${qrTiles}</div><div><strong>Scan-to-pay preview</strong><p>Amount: <b>${rupees(amount)}</b></p><span>Visual preview only. This is not a scannable UPI QR.</span></div></div>`;
+    preview.innerHTML = `<div class="upi-preview">
+      ${buildDemoQrHtml()}
+      <div>
+        <strong>UPI QR & App Payment (Demo)</strong>
+        <p>Amount: <b>${rupees(amount)}</b> · Merchant: <b>BVC Canteen</b></p>
+        <span>Click <b>Pay ${rupees(amount)} via UPI</b> to open the QR / UPI app redirect flow, confirm payment, and return to the website.</span>
+      </div>
+    </div>`;
     return;
   }
-  preview.innerHTML = `<div class="card-preview"><div class="card-preview-top"><span>BVC CANTEEN</span><i data-lucide="contactless"></i></div><div class="card-preview-number">•••• &nbsp; •••• &nbsp; •••• &nbsp; 4242</div><div class="card-preview-bottom"><span>SAMPLE CARD · NOT CHARGED</span><strong>${rupees(amount)}</strong></div></div><p class="card-preview-note">Sample card preview only. Do not enter real card details; this prototype does not connect to a payment processor.</p>`;
+  preview.innerHTML = `<div class="card-preview" id="liveCardPreview">
+      <div class="card-preview-top"><span>BVC CANTEEN</span><i data-lucide="contactless"></i></div>
+      <div class="card-preview-number" id="cardPreviewNumber">•••• &nbsp; •••• &nbsp; •••• &nbsp; 4242</div>
+      <div class="card-preview-bottom">
+        <div><span>CARDHOLDER</span><strong id="cardPreviewName" style="display:block;font-size:12px">STUDENT NAME</strong></div>
+        <div style="text-align:right"><span>EXPIRES</span><strong id="cardPreviewExpiry" style="display:block;font-size:12px">MM/YY</strong></div>
+      </div>
+    </div>
+    <div class="demo-card-form">
+      <div class="demo-card-form-head">
+        <small>Enter demo card details (never saved or sent)</small>
+        <button type="button" class="text-button" id="fillTestCardBtn">Fill test card</button>
+      </div>
+      <label><span>Cardholder name</span><input id="demoCardName" type="text" maxlength="40" placeholder="e.g. A Yaswanth" autocomplete="off"></label>
+      <label><span>Card number</span><input id="demoCardNumber" type="text" inputmode="numeric" maxlength="19" placeholder="4242 4242 4242 4242" autocomplete="off"></label>
+      <div class="demo-card-row">
+        <label><span>Expiry (MM/YY)</span><input id="demoCardExpiry" type="text" inputmode="numeric" maxlength="5" placeholder="12/28" autocomplete="off"></label>
+        <label><span>CVV</span><input id="demoCardCvv" type="password" inputmode="numeric" maxlength="4" placeholder="123" autocomplete="off"></label>
+      </div>
+      <p class="card-preview-note">Demo payment only — do NOT enter real bank card details. Card data is validated locally and never stored.</p>
+    </div>`;
+  const nameInput = document.getElementById("demoCardName");
+  const numInput = document.getElementById("demoCardNumber");
+  const expInput = document.getElementById("demoCardExpiry");
+  const cvvInput = document.getElementById("demoCardCvv");
+
+  const syncPreview = () => {
+    const cleanName = (nameInput.value.trim() || "STUDENT NAME").toUpperCase();
+    const digits = numInput.value.replace(/\D/g, "");
+    const masked = digits.length >= 4
+      ? `••••  ••••  ••••  ${digits.slice(-4)}`
+      : "••••  ••••  ••••  4242";
+    document.getElementById("cardPreviewName").textContent = cleanName;
+    document.getElementById("cardPreviewNumber").textContent = masked;
+    document.getElementById("cardPreviewExpiry").textContent = expInput.value.trim() || "MM/YY";
+  };
+
+  nameInput.oninput = syncPreview;
+  numInput.oninput = () => {
+    numInput.value = formatCardNumber(numInput.value);
+    syncPreview();
+  };
+  expInput.oninput = () => {
+    expInput.value = formatCardExpiry(expInput.value);
+    syncPreview();
+  };
+  cvvInput.oninput = () => {
+    cvvInput.value = cvvInput.value.replace(/\D/g, "").slice(0, 4);
+  };
+  document.getElementById("fillTestCardBtn").onclick = () => {
+    nameInput.value = profileData.fullName || currentUser?.displayName || "BVC Student";
+    numInput.value = "4242 4242 4242 4242";
+    expInput.value = "12/28";
+    cvvInput.value = "123";
+    syncPreview();
+  };
   if (window.lucide) lucide.createIcons();
 }
 
 function renderSuccess() {
   const o = safeJsonParse(sessionStorage.getItem("bvc-last-order") || "{}", {});
-  document.getElementById("mainContent").innerHTML = `<div class="cart-page" style="max-width:620px;margin:auto;text-align:center"><div style="width:74px;height:74px;border-radius:50%;background:#eaf7ee;color:var(--primary);display:grid;place-items:center;margin:20px auto"><i data-lucide="check" style="width:40px;height:40px"></i></div><h1 class="page-title" style="margin-bottom:8px">Order confirmed</h1><p>Your canteen pickup is reserved</p><div class="summary-card" style="position:static;text-align:left;margin-top:22px"><div style="text-align:center;padding:12px"><span style="font-size:12px;color:var(--muted)">Order number</span><div style="font-size:42px;font-weight:800;color:var(--primary);margin:4px">${escapeHtml(o.token || String(o.tokenSequence || 100).padStart(5, "0"))}</div></div><div class="summary-row"><span>Pickup time</span><strong>${escapeHtml(pickupTimeOnly(o.slot) || "—")}</strong></div><div class="summary-row"><span>Payment method</span><strong>${escapeHtml(o.payment || "UPI")}</strong></div><div class="summary-row total"><span>Amount</span><strong>${rupees(o.total || 0)}</strong></div><button class="checkout-btn" data-route="orders">Track order</button></div></div>`;
+  document.getElementById("mainContent").innerHTML = `<div class="cart-page" style="max-width:620px;margin:auto;text-align:center"><div style="width:74px;height:74px;border-radius:50%;background:#eaf7ee;color:var(--primary);display:grid;place-items:center;margin:20px auto"><i data-lucide="check" style="width:40px;height:40px"></i></div><h1 class="page-title" style="margin-bottom:8px">Order confirmed!</h1><p>Slot booked · Payment confirmed (Demo) · Sent to canteen kitchen</p><div class="summary-card" style="position:static;text-align:left;margin-top:22px"><div style="text-align:center;padding:12px"><span style="font-size:12px;color:var(--muted)">Order number</span><div style="font-size:42px;font-weight:800;color:var(--primary);margin:4px">${escapeHtml(o.token || String(o.tokenSequence || 100).padStart(5, "0"))}</div></div>${o.breakName ? `<div class="summary-row"><span>Break</span><strong>${escapeHtml(o.breakName)}</strong></div>` : ""}<div class="summary-row"><span>Pickup time</span><strong>${escapeHtml(pickupTimeOnly(o.slot) || "—")}</strong></div><div class="summary-row"><span>Payment</span><strong>${escapeHtml(o.paymentLabel || o.payment || "UPI")} · Confirmed (Demo)</strong></div><div class="summary-row total"><span>Amount</span><strong>${rupees(o.total || 0)}</strong></div><button class="checkout-btn" data-route="orders">Track order</button></div></div>`;
   bindDynamic();
   if (window.lucide) lucide.createIcons();
 }
