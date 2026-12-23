@@ -179,3 +179,11 @@ body.dark{--bg:#111813;--surface:#18211b;--text:#edf5ef;--muted:#a8b4ac;--border
 .dark .refund-banner{background:#1c3022;border-color:#2f5c3e;color:#bbf7d0}
 .dark .refund-banner span{color:#86efac}
 .dark .refund-banner code{background:#24402d;color:#dcfce7}
+
+
+/* Uploaded BVC Canteen logo & icon styling */
+.brand-mark-logo{transform:none!important;background:#fffdf6!important;padding:0!important;overflow:hidden;border:1px solid rgba(18,55,42,.12);box-shadow:0 4px 12px rgba(18,55,42,.08)}
+.brand-mark-logo img{width:100%;height:100%;object-fit:cover;display:block;transform:none!important}
+.admin-brand span.brand-mark-logo{width:40px;height:40px;flex:0 0 40px;border-radius:12px}
+.app-loader-logo{background:#fffdf6!important;padding:0!important;overflow:visible!important}
+.app-loader-logo img{width:100%;height:100%;object-fit:cover;display:block;border-radius:20px}

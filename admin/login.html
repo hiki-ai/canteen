@@ -4,6 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Admin sign in · BVC Canteen</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="../assets/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="64x64" href="../assets/favicon-64.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="../assets/apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -14,7 +17,7 @@
 <body>
   <main class="admin-login-page">
     <form class="admin-login-form" id="adminLoginForm">
-      <a class="brand" href="../index.html"><span class="brand-mark"><span>B</span></span><span><strong>BVC Canteen</strong><small>Administrator access</small></span></a>
+      <a class="brand" href="../index.html"><span class="brand-mark brand-mark-logo"><img src="../assets/bvc-logo-256.png" alt="BVC Canteen"></span><span><strong>BVC Canteen</strong><small>Administrator access</small></span></a>
       <div class="auth-heading"><span class="eyebrow">Restricted area</span><h2>Admin sign in</h2><p>Use an account whose Firestore user profile has the admin role.</p></div>
       <div class="auth-error" id="adminAuthError" role="alert" aria-live="polite"></div>
       <label class="auth-field"><span>Email address</span><input name="email" type="email" autocomplete="username" required></label>
