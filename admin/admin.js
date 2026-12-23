@@ -13,6 +13,7 @@ import {
   FIXED_DAILY_BREAKS,
   buildTodayPickupSlots,
   filterTodayFixedSlots,
+  formatIstTime,
   formatSlotTimeRange,
   getIstDateKey,
   getSlotAdminStatus,
@@ -21,6 +22,17 @@ import {
   summarizeDailySlots,
   toDate
 } from "../js/pickup-schedule.mjs";
+import {
+  DEFAULT_QUEUE_CONFIG,
+  computeKitchenSchedule,
+  computeQueueAnalytics,
+  computeSlotOccupancy,
+  filterOrdersForAnalytics,
+  formatCountdown,
+  normalizeQueueConfig,
+  recommendBestSlot,
+  simulateQueueImpact
+} from "../js/queue-intelligence.mjs";
 import { startNotificationCenter } from "../js/notification-center.js";
 import { escapeHtml, rupees } from "../js/utils.js";
 
@@ -42,9 +54,19 @@ let queueSync = Promise.resolve();
 let scheduleInitialized = false;
 let lastRolloverDateKey = "";
 let rolloverIntervalId = null;
+let kitchenTickerId = null;
 let rolloverSyncInFlight = null;
 let unsubscribers = [];
 let pendingAdminOrderId = null;
+const analyticsFilters = {
+  range: "today",
+  breakFilter: "all"
+};
+const simulatorState = {
+  students: 100,
+  traditionalWait: 8,
+  smartWait: 2
+};
 const customerFilters = {
   search: "",
   type: "all",
@@ -52,6 +74,13 @@ const customerFilters = {
   year: "all",
   orders: "all"
 };
+
+function hideAppLoader() {
+  const loader = document.getElementById("appLoader");
+  if (!loader || loader.classList.contains("is-hidden")) return;
+  loader.classList.add("is-hidden");
+  window.setTimeout(() => loader.remove(), 350);
+}
 
 function clearListeners() {
   unsubscribers.forEach(unsub => {
@@ -61,6 +90,10 @@ function clearListeners() {
   if (rolloverIntervalId) {
     window.clearInterval(rolloverIntervalId);
     rolloverIntervalId = null;
+  }
+  if (kitchenTickerId) {
+    window.clearInterval(kitchenTickerId);
+    kitchenTickerId = null;
   }
 }
 
@@ -157,7 +190,8 @@ async function publishQueue(options = {}) {
     lastQueueState = await publishPublicQueue(orders, {
       isOpen: canteenSettings.isOpen !== false,
       changedOnly: !!options.changedOnly,
-      previousState: options.changedOnly ? lastQueueState : null
+      previousState: options.changedOnly ? lastQueueState : null,
+      queueSettings: normalizeQueueConfig(canteenSettings)
     });
     if (!options.silent) {
       notify("Firestore orders and public queue are synchronized.");
@@ -206,9 +240,19 @@ function buildTodaySlotsSectionMarkup({ showManageLink = false } = {}) {
     (Number(slot.bookedOrders) || 0) > 0 || completedOrdersForSlot(slot).length > 0
   );
 
+  const recResult = recommendBestSlot({
+    slots: dailySlots,
+    now,
+    prepMinutes: 5,
+    activeOrdersCount: orders.filter(o => ACTIVE_ORDER_STATUSES.includes(o.status)).length,
+    settings: canteenSettings
+  });
+  const recommendedSlotId = recResult.recommended?.slot.id || null;
+
   const renderSlotCard = slot => {
     const status = getSlotAdminStatus(slot, now);
-    const pct = status.capacity ? Math.min(100, Math.round((status.booked / status.capacity) * 100)) : 0;
+    const occ = computeSlotOccupancy(slot);
+    const pct = Math.min(100, occ.occupancyPercent);
     const barColor = {
       green: "#16a34a",
       orange: "#f97316",
@@ -216,22 +260,28 @@ function buildTodaySlotsSectionMarkup({ showManageLink = false } = {}) {
       grey: "#9ca3af"
     }[status.tone];
     const slotOrders = ordersForSlot(slot);
-    const activeCount = activeOrdersForSlot(slot).length;
-    const completedCount = completedOrdersForSlot(slot).length;
+    const activeKitchenCount = slotOrders.filter(o => ["Order Placed", "Confirmed", "Preparing"].includes(o.status)).length;
+    const readyCount = slotOrders.filter(o => o.status === "Ready to Collect").length;
+    const completedCount = slotOrders.filter(o => o.status === "Collected").length;
     const canClear = (status.booked > 0 || completedCount > 0);
+    const isRecommended = recommendedSlotId === slot.id;
     return `<article class="slot-card-v2 tone-${status.tone}" data-slot-card="${escapeHtml(slot.id)}" role="button" tabindex="0" aria-label="View bookings for ${escapeHtml(formatSlotTimeRange(slot))}">
       <div class="slot-card-v2-head">
         <strong>${escapeHtml(formatSlotTimeRange(slot))}</strong>
         <span class="slot-status-pill tone-${status.tone}">${escapeHtml(status.label)}</span>
       </div>
+      <div class="slot-rush-row">
+        <span class="slot-rush-badge tone-${occ.tone}">Rush: ${escapeHtml(occ.rushLabel)} (${occ.occupancyPercent}%)</span>
+        ${isRecommended ? `<span class="slot-rec-badge">Next recommended</span>` : ""}
+      </div>
       <div class="slot-metrics">
-        <div><span>Capacity</span><strong>${status.capacity}</strong></div>
-        <div><span>Booked</span><strong>${status.booked}</strong></div>
-        <div><span>Remaining</span><strong>${status.remaining}</strong></div>
+        <div><span>Capacity</span><strong>${occ.capacity}</strong></div>
+        <div><span>Booked</span><strong>${occ.booked}</strong></div>
+        <div><span>Remaining</span><strong>${occ.remaining}</strong></div>
       </div>
       <div class="slot-bar"><span style="width:${pct}%;background:${barColor}"></span></div>
       <div class="slot-order-hint">
-        <span>${slotOrders.length} order${slotOrders.length === 1 ? "" : "s"}${activeCount ? ` · ${activeCount} pending` : ""}${completedCount ? ` · ${completedCount} done` : ""}</span>
+        <span>Kitchen: <b>${activeKitchenCount}</b> · Ready: <b>${readyCount}</b> · Done: <b>${completedCount}</b></span>
       </div>
       <div class="slot-card-v2-actions">
         <button type="button" class="slot-action-view" data-slot-view="${escapeHtml(slot.id)}">View Bookings</button>
@@ -608,6 +658,143 @@ async function clearAllCompletedTodaySlots() {
   }
 }
 
+function buildKitchenOverviewWidget() {
+  const { entries, summary } = computeKitchenSchedule({
+    orders,
+    slots,
+    settings: canteenSettings,
+    now: new Date()
+  });
+  const top = entries.slice(0, 4);
+  return `<section class="kitchen-overview-widget">
+    <div class="today-slots-head">
+      <div>
+        <h2>Kitchen Preparation Queue</h2>
+        <small>Deadline-sorted using actual slot times & prepMinutes · Staff confirms every status change</small>
+      </div>
+      <button type="button" class="text-button" data-go-kitchen>Open Kitchen Scheduler →</button>
+    </div>
+    <div class="kitchen-stat-strip">
+      <div><span>Awaiting</span><strong>${summary.awaitingPrep}</strong></div>
+      <div class="tone-orange"><span>Start Now/Soon</span><strong>${summary.startNow}</strong></div>
+      <div class="tone-red"><span>At Risk</span><strong>${summary.atRisk}</strong></div>
+      <div class="tone-blue"><span>Preparing</span><strong>${summary.preparing}</strong></div>
+      <div class="tone-green"><span>Ready</span><strong>${summary.ready}</strong></div>
+    </div>
+    ${top.length ? `<div class="table-scroll"><table class="admin-table"><thead><tr><th>Token</th><th>Items</th><th>Pickup</th><th>Start By</th><th>Countdown</th><th>Priority</th></tr></thead><tbody>${top.map(entry => `<tr>
+      <td><strong>#${escapeHtml(token(entry.order))}</strong></td>
+      <td>${Object.values(entry.order.items || {}).map(i => `${escapeHtml(i.name)} × ${i.quantity}`).join(", ")}</td>
+      <td>${escapeHtml(entry.pickupLabel)}</td>
+      <td>${entry.recommendedStart ? escapeHtml(formatIstTime(entry.recommendedStart)) : "—"}</td>
+      <td data-countdown-target="${Number.isFinite(entry.countdownMs) ? entry.countdownMs : ""}" data-countdown-status="${escapeHtml(entry.order.status)}">${escapeHtml(entry.countdownText)}</td>
+      <td><span class="kitchen-priority-pill tone-${entry.priorityTone}">${escapeHtml(entry.priorityLabel)}</span></td>
+    </tr>`).join("")}</tbody></table></div>` : `<p class="admin-empty">No active kitchen orders awaiting preparation right now.</p>`}
+  </section>`;
+}
+
+function renderKitchen() {
+  const { entries, summary, config } = computeKitchenSchedule({
+    orders,
+    slots,
+    settings: canteenSettings,
+    now: new Date()
+  });
+  const rows = entries.map(entry => {
+    const order = entry.order;
+    const next = {
+      "Order Placed": "Confirmed",
+      Confirmed: "Preparing",
+      Preparing: "Ready to Collect",
+      "Ready to Collect": "Collected"
+    }[order.status];
+    const canReject = ["Order Placed", "Confirmed"].includes(order.status);
+    const itemsText = Object.values(order.items || {})
+      .map(item => `${escapeHtml(item.name)} × ${item.quantity}`)
+      .join("<br>");
+    return `<tr>
+      <td><strong>#${escapeHtml(token(order))}</strong><br><small class="muted-cell">${escapeHtml(order.customerName || "Customer")}</small></td>
+      <td>${itemsText || "—"}</td>
+      <td>${escapeHtml(entry.pickupLabel)}<br><small class="muted-cell">${escapeHtml(resolveOrderBreakName(order) || "")}</small></td>
+      <td>${entry.prepMinutes} min<br><small class="muted-cell">+${config.kitchenBufferMinutes}m buffer</small></td>
+      <td>${entry.recommendedStart ? escapeHtml(formatIstTime(entry.recommendedStart)) : "—"}</td>
+      <td class="kitchen-countdown-cell" data-countdown-target="${Number.isFinite(entry.countdownMs) ? entry.countdownMs : ""}" data-countdown-status="${escapeHtml(order.status)}">${escapeHtml(entry.countdownText)}</td>
+      <td><span class="kitchen-priority-pill tone-${entry.priorityTone}">${escapeHtml(entry.priorityLabel)}</span></td>
+      <td><span class="availability-pill ${ACTIVE_ORDER_STATUSES.includes(order.status) ? "" : "disabled"}">${escapeHtml(order.status)}</span></td>
+      <td><div class="kitchen-actions">
+        ${next ? `<button type="button" class="admin-primary kitchen-action-btn" data-kitchen-advance="${escapeHtml(order.id)}" data-status="${escapeHtml(next)}">${escapeHtml(next === "Ready to Collect" ? "Mark Ready" : next)}</button>` : ""}
+        ${canReject ? `<button type="button" class="admin-reject kitchen-reject-btn" data-kitchen-reject="${escapeHtml(order.id)}">Reject</button>` : ""}
+      </div></td>
+    </tr>`;
+  }).join("");
+
+  content.innerHTML = `<div id="adminNotice" class="admin-notice" hidden></div>
+    <div class="admin-title">
+      <div>
+        <h1>Kitchen Preparation Scheduler</h1>
+        <small>Latest prep start = Pickup slot start − (prepMinutes + ${config.kitchenBufferMinutes} min buffer) · Live countdown updates locally</small>
+      </div>
+      <div class="slot-admin-title-actions">
+        <button type="button" class="text-button" data-go-settings>Tune buffer & counters →</button>
+      </div>
+    </div>
+    <div class="slot-summary-grid">
+      <div class="slot-summary-card"><span>Awaiting prep</span><strong>${summary.awaitingPrep}</strong></div>
+      <div class="slot-summary-card tone-orange"><span>Start Now / Soon</span><strong>${summary.startNow}</strong></div>
+      <div class="slot-summary-card"><span>Upcoming</span><strong>${summary.upcoming}</strong></div>
+      <div class="slot-summary-card tone-red"><span>At Risk</span><strong>${summary.atRisk}</strong></div>
+      <div class="slot-summary-card tone-blue"><span>Preparing</span><strong>${summary.preparing}</strong></div>
+      <div class="slot-summary-card tone-green"><span>Ready</span><strong>${summary.ready}</strong></div>
+    </div>
+    <section class="table-card table-scroll">
+      ${entries.length
+        ? `<table class="admin-table kitchen-table"><thead><tr><th>Token</th><th>Items</th><th>Pickup slot</th><th>Est. prep</th><th>Start by</th><th>Countdown</th><th>Priority</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows}</tbody></table>`
+        : `<p class="admin-empty">No active orders in the kitchen queue. Cancelled, rejected, and collected orders are excluded.</p>`}
+      <p class="kitchen-assumption-note"><strong>Scheduling assumption:</strong> Estimates use each order's <code>prepMinutes</code> (longest dish in the order) plus the configured ${config.kitchenBufferMinutes} min buffer. This does not assume all meals cook in parallel or guarantee readiness — staff manually updates order status.</p>
+    </section>`;
+
+  content.querySelector("[data-go-settings]")?.addEventListener("click", () => showPanel("settings"));
+  content.querySelectorAll("[data-kitchen-advance]").forEach(btn => btn.onclick = async () => {
+    btn.disabled = true;
+    try {
+      await advanceFirestoreOrder(btn.dataset.kitchenAdvance, btn.dataset.status);
+    } catch (error) {
+      notify(`Could not update order: ${error.message}`, true);
+      btn.disabled = false;
+    }
+  });
+  content.querySelectorAll("[data-kitchen-reject]").forEach(btn => btn.onclick = async () => {
+    btn.disabled = true;
+    try {
+      await rejectFirestoreOrder(btn.dataset.kitchenReject, adminUser.uid);
+      notify("Order rejected and stock/slot released.");
+    } catch (error) {
+      notify(`Could not reject order: ${error.message}`, true);
+      btn.disabled = false;
+    }
+  });
+  startKitchenTicker();
+  icons();
+}
+
+function startKitchenTicker() {
+  if (kitchenTickerId) window.clearInterval(kitchenTickerId);
+  kitchenTickerId = window.setInterval(() => {
+    if (activePanel !== "kitchen" && activePanel !== "overview") return;
+    const nowMs = Date.now();
+    content.querySelectorAll("[data-countdown-target]").forEach(cell => {
+      const target = Number(cell.dataset.countdownTarget);
+      const status = cell.dataset.countdownStatus;
+      if (status === "Ready to Collect") {
+        cell.textContent = "Ready";
+        return;
+      }
+      if (Number.isFinite(target) && target > 0) {
+        cell.textContent = formatCountdown(target, nowMs);
+      }
+    });
+  }, 1000);
+}
+
 function renderOverview() {
   const count = status => orders.filter(order => order.status === status).length;
   const demoRevenue = payments
@@ -623,11 +810,14 @@ function renderOverview() {
         ["Demo revenue", rupees(demoRevenue), "indian-rupee"]
       ].map(item => `<div class="stat-card"><div class="stat-card-head"><span>${item[0]}</span><i data-lucide="${item[2]}"></i></div><strong>${item[1]}</strong><small>Realtime Firestore data</small></div>`).join("")}
     </div>
+    ${buildKitchenOverviewWidget()}
     ${buildTodaySlotsSectionMarkup({ showManageLink: true })}
     <div class="admin-grid" style="grid-template-columns:1fr"><section class="table-card table-scroll"><h3>Recent orders</h3>${renderOrderTable(sortedOrders().slice(0, 8))}</section></div>`;
   document.getElementById("initializeDemo").onclick = initializeDemoData;
   document.getElementById("canteenToggle").onclick = event => toggleCanteenStatus(event.currentTarget);
+  content.querySelector("[data-go-kitchen]")?.addEventListener("click", () => showPanel("kitchen"));
   bindTodaySlotsHandlers();
+  startKitchenTicker();
   icons();
 }
 
@@ -1065,9 +1255,16 @@ function renderStudents() {
 
 function renderAnalytics() {
   const statusList = ["Order Placed", "Confirmed", "Preparing", "Ready to Collect", "Collected", "Cancelled", "Rejected"];
-  const maxStatusCount = Math.max(1, ...statusList.map(s => orders.filter(o => o.status === s).length));
+  const filteredOrders = filterOrdersForAnalytics(orders, {
+    range: analyticsFilters.range,
+    breakFilter: analyticsFilters.breakFilter,
+    now: new Date()
+  });
+  const metrics = computeQueueAnalytics({ orders: filteredOrders, slots });
+  const dailySlots = todaySlots();
+  const maxStatusCount = Math.max(1, ...statusList.map(s => filteredOrders.filter(o => o.status === s).length));
   const itemCounts = new Map();
-  orders.filter(o => !["Cancelled", "Rejected"].includes(o.status)).forEach(order => {
+  filteredOrders.filter(o => !["Cancelled", "Rejected"].includes(o.status)).forEach(order => {
     Object.values(order.items || {}).forEach(item => {
       itemCounts.set(item.name, (itemCounts.get(item.name) || 0) + (Number(item.quantity) || 0));
     });
@@ -1083,22 +1280,132 @@ function renderAnalytics() {
   const paidTotal = payments.filter(p => ["Simulated", "Paid"].includes(p.paymentStatus)).reduce((s, p) => s + (Number(p.amount) || 0), 0);
   const pendingTotal = payments.filter(p => p.paymentStatus === "Pending").reduce((s, p) => s + (Number(p.amount) || 0), 0);
 
+  const rangeLabel = { today: "Today (IST)", "7d": "Last 7 days", "30d": "Last 30 days" }[analyticsFilters.range] || "Today";
+  const sim = simulateQueueImpact({
+    students: simulatorState.students,
+    traditionalWaitMinutes: simulatorState.traditionalWait,
+    smartWaitMinutes: simulatorState.smartWait
+  });
+  const maxSimWait = Math.max(1, sim.traditionalWaitMinutes, sim.smartWaitMinutes);
+
   content.innerHTML = `<div id="adminNotice" class="admin-notice" hidden></div>
-    <div class="admin-title"><div><h1>Analytics</h1><small>Live insights computed from Firestore collections</small></div></div>
-    <div class="stat-grid">
-      <div class="stat-card"><div class="stat-card-head"><span>Total orders</span><i data-lucide="clipboard-list"></i></div><strong>${orders.length}</strong><small>All time</small></div>
-      <div class="stat-card"><div class="stat-card-head"><span>Recorded order value</span><i data-lucide="indian-rupee"></i></div><strong>${rupees(paidTotal)}</strong><small>Simulated UPI & Card</small></div>
-      <div class="stat-card"><div class="stat-card-head"><span>Legacy pending payments</span><i data-lucide="wallet"></i></div><strong>${rupees(pendingTotal)}</strong><small>Existing records only</small></div>
-      <div class="stat-card"><div class="stat-card-head"><span>Menu items</span><i data-lucide="utensils"></i></div><strong>${menuItems.length}</strong><small>${menuItems.filter(i => i.available && i.stock > 0).length} in stock</small></div>
+    <div class="admin-title">
+      <div><h1>Analytics & Queue Impact</h1><small>Measured Firestore data + Queue Impact Simulator · ${escapeHtml(rangeLabel)}</small></div>
+      <div class="analytics-filters">
+        <select id="analyticsRangeFilter" aria-label="Filter date range">
+          <option value="today" ${analyticsFilters.range === "today" ? "selected" : ""}>Today</option>
+          <option value="7d" ${analyticsFilters.range === "7d" ? "selected" : ""}>Last 7 days</option>
+          <option value="30d" ${analyticsFilters.range === "30d" ? "selected" : ""}>Last 30 days</option>
+        </select>
+        <select id="analyticsBreakFilter" aria-label="Filter break">
+          <option value="all" ${analyticsFilters.breakFilter === "all" ? "selected" : ""}>All breaks</option>
+          <option value="morning" ${analyticsFilters.breakFilter === "morning" ? "selected" : ""}>Morning Break</option>
+          <option value="lunch" ${analyticsFilters.breakFilter === "lunch" ? "selected" : ""}>Lunch Break</option>
+        </select>
+      </div>
     </div>
+
+    <h2 class="analytics-section-title">Queue Impact (Measured from Lifecycle Timestamps)</h2>
+    <div class="stat-grid">
+      <div class="stat-card"><div class="stat-card-head"><span>Orders (${escapeHtml(rangeLabel)})</span><i data-lucide="clipboard-list"></i></div><strong>${metrics.totalOrders}</strong><small>${metrics.completedCount} collected</small></div>
+      <div class="stat-card"><div class="stat-card-head"><span>Avg prep duration</span><i data-lucide="timer"></i></div><strong>${metrics.avgPrepMinutes !== null ? `${metrics.avgPrepMinutes} min` : "Insufficient data"}</strong><small>${metrics.prepSampleCount ? `${metrics.prepSampleCount} measured orders` : "Needs Preparing → Ready"}</small></div>
+      <div class="stat-card"><div class="stat-card-head"><span>On-time prep rate</span><i data-lucide="check-circle-2"></i></div><strong>${metrics.onTimePrepRate !== null ? `${metrics.onTimePrepRate}%` : "Insufficient data"}</strong><small>${metrics.onTimeSampleCount ? `${metrics.delayedOrdersCount} delayed` : "Needs readyAt + pickupStart"}</small></div>
+      <div class="stat-card"><div class="stat-card-head"><span>Peak demand slot</span><i data-lucide="flame"></i></div><strong>${metrics.peakDemandSlot ? escapeHtml(metrics.peakDemandSlot.label) : "—"}</strong><small>${metrics.peakDemandSlot ? `${metrics.peakDemandSlot.count} orders` : "No active demand yet"}</small></div>
+    </div>
+    <div class="stat-grid" style="margin-top:12px">
+      <div class="stat-card"><div class="stat-card-head"><span>Avg ready → collected</span><i data-lucide="package-check"></i></div><strong>${metrics.avgReadyToCollectMinutes !== null ? `${metrics.avgReadyToCollectMinutes} min` : "Insufficient data"}</strong><small>Counter pickup interval (not wait)</small></div>
+      <div class="stat-card"><div class="stat-card-head"><span>Measured pickup wait</span><i data-lucide="clock"></i></div><strong>${metrics.avgMeasuredWaitMinutes !== null ? `${metrics.avgMeasuredWaitMinutes} min` : "Insufficient data"}</strong><small>Requires arrivalAt + collectedAt</small></div>
+      <div class="stat-card"><div class="stat-card-head"><span>Recorded order value</span><i data-lucide="indian-rupee"></i></div><strong>${rupees(paidTotal)}</strong><small>Simulated UPI & Card (all time)</small></div>
+      <div class="stat-card"><div class="stat-card-head"><span>Legacy pending</span><i data-lucide="wallet"></i></div><strong>${rupees(pendingTotal)}</strong><small>Existing records only</small></div>
+    </div>
+
     <div class="admin-grid">
-      <section class="chart-card"><h3>Order status breakdown</h3><div class="analytics-list">${statusList.map(status => { const c = orders.filter(o => o.status === status).length; return `<div class="analytics-row"><div class="analytics-row-head"><span>${escapeHtml(status)}</span><strong>${c}</strong></div><div class="analytics-track"><span style="width:${Math.round((c / maxStatusCount) * 100)}%"></span></div></div>`; }).join("")}</div></section>
-      <section class="chart-card"><h3>Top dishes ordered</h3>${topItems.length ? `<div class="analytics-list">${topItems.map(([name, qty]) => `<div class="analytics-row"><div class="analytics-row-head"><span>${escapeHtml(name)}</span><strong>${qty}</strong></div><div class="analytics-track"><span style="width:${Math.round((qty / maxItemQty) * 100)}%;background:#ffb703"></span></div></div>`).join("")}</div>` : `<p class="admin-empty">No completed dish orders yet.</p>`}<h3 style="margin-top:20px">By payment method</h3><div class="analytics-list">${revenueByMethod.size ? [...revenueByMethod.entries()].map(([method, total]) => `<div class="analytics-row-head"><span>${escapeHtml(method)}</span><strong>${rupees(total)}</strong></div>`).join("") : `<p class="admin-empty">No payments recorded.</p>`}</div></section>
-    </div>`;
+      <section class="chart-card">
+        <h3>Today’s slot occupancy</h3>
+        ${dailySlots.length ? `<div class="analytics-list">${dailySlots.map(slot => {
+          const occ = computeSlotOccupancy(slot);
+          const color = occ.tone === "red" ? "#dc2626" : occ.tone === "orange" ? "#f97316" : occ.tone === "grey" ? "#9ca3af" : "#16a34a";
+          return `<div class="analytics-row"><div class="analytics-row-head"><span>${escapeHtml(formatSlotTimeRange(slot))} (${escapeHtml(slot.breakName || "")})</span><strong>${occ.booked}/${occ.capacity} · ${occ.occupancyPercent}% (${escapeHtml(occ.rushLabel)})</strong></div><div class="analytics-track"><span style="width:${Math.min(100, occ.occupancyPercent)}%;background:${color}"></span></div></div>`;
+        }).join("")}</div>` : `<p class="admin-empty">Today’s fixed slots are not loaded yet.</p>`}
+        <h3 style="margin-top:20px">Order status breakdown</h3>
+        <div class="analytics-list">${statusList.map(status => { const c = filteredOrders.filter(o => o.status === status).length; return `<div class="analytics-row"><div class="analytics-row-head"><span>${escapeHtml(status)}</span><strong>${c}</strong></div><div class="analytics-track"><span style="width:${Math.round((c / maxStatusCount) * 100)}%"></span></div></div>`; }).join("")}</div>
+      </section>
+      <section class="chart-card">
+        <h3>Top dishes ordered</h3>
+        ${topItems.length ? `<div class="analytics-list">${topItems.map(([name, qty]) => `<div class="analytics-row"><div class="analytics-row-head"><span>${escapeHtml(name)}</span><strong>${qty}</strong></div><div class="analytics-track"><span style="width:${Math.round((qty / maxItemQty) * 100)}%;background:#ffb703"></span></div></div>`).join("")}</div>` : `<p class="admin-empty">No dish orders in this period yet.</p>`}
+        <h3 style="margin-top:20px">By payment method (all time)</h3>
+        <div class="analytics-list">${revenueByMethod.size ? [...revenueByMethod.entries()].map(([method, total]) => `<div class="analytics-row-head"><span>${escapeHtml(method)}</span><strong>${rupees(total)}</strong></div>`).join("") : `<p class="admin-empty">No payments recorded.</p>`}</div>
+      </section>
+    </div>
+
+    <section class="simulator-card">
+      <div class="simulator-head">
+        <div>
+          <span class="simulator-badge">Queue Impact Simulation — Assumed Values</span>
+          <h2>Queue Reduction Simulator</h2>
+          <small>Interactive presentation calculator only — separate from measured Firestore analytics above.</small>
+        </div>
+      </div>
+      <div class="simulator-grid">
+        <div class="simulator-inputs">
+          <label><span>Number of students</span><input id="simStudents" type="number" min="1" max="5000" step="10" value="${sim.students}"></label>
+          <label><span>Traditional avg wait (min)</span><input id="simTraditional" type="number" min="1" max="60" step="1" value="${sim.traditionalWaitMinutes}"></label>
+          <label><span>Smart canteen est. wait (min)</span><input id="simSmart" type="number" min="0" max="60" step="1" value="${sim.smartWaitMinutes}"></label>
+        </div>
+        <div class="simulator-results" id="simulatorResults">
+          <div class="sim-metric-grid">
+            <div><span>Time saved / student</span><strong id="simSavedPer">${sim.timeSavedPerStudent} min</strong></div>
+            <div class="tone-green"><span>Wait reduction</span><strong id="simReduction">${sim.reductionPercent}%</strong></div>
+            <div><span>Total time saved</span><strong id="simHours">${sim.totalStudentHoursSaved} hrs</strong></div>
+          </div>
+          <div class="analytics-list" style="margin-top:14px">
+            <div class="analytics-row">
+              <div class="analytics-row-head"><span>Traditional Queue</span><strong id="simTradLabel">${sim.traditionalWaitMinutes} min</strong></div>
+              <div class="analytics-track"><span id="simTradBar" style="width:${Math.round((sim.traditionalWaitMinutes / maxSimWait) * 100)}%;background:#ef4444"></span></div>
+            </div>
+            <div class="analytics-row">
+              <div class="analytics-row-head"><span>Smart Canteen</span><strong id="simSmartLabel">${sim.smartWaitMinutes} min</strong></div>
+              <div class="analytics-track"><span id="simSmartBar" style="width:${Math.round((sim.smartWaitMinutes / maxSimWait) * 100)}%;background:#16a34a"></span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>`;
+
+  document.getElementById("analyticsRangeFilter").onchange = e => {
+    analyticsFilters.range = e.target.value;
+    renderAnalytics();
+  };
+  document.getElementById("analyticsBreakFilter").onchange = e => {
+    analyticsFilters.breakFilter = e.target.value;
+    renderAnalytics();
+  };
+  const updateSim = () => {
+    simulatorState.students = Number(document.getElementById("simStudents").value) || 0;
+    simulatorState.traditionalWait = Number(document.getElementById("simTraditional").value) || 0;
+    simulatorState.smartWait = Number(document.getElementById("simSmart").value) || 0;
+    const next = simulateQueueImpact({
+      students: simulatorState.students,
+      traditionalWaitMinutes: simulatorState.traditionalWait,
+      smartWaitMinutes: simulatorState.smartWait
+    });
+    const maxW = Math.max(1, next.traditionalWaitMinutes, next.smartWaitMinutes);
+    document.getElementById("simSavedPer").textContent = `${next.timeSavedPerStudent} min`;
+    document.getElementById("simReduction").textContent = `${next.reductionPercent}%`;
+    document.getElementById("simHours").textContent = `${next.totalStudentHoursSaved} hrs`;
+    document.getElementById("simTradLabel").textContent = `${next.traditionalWaitMinutes} min`;
+    document.getElementById("simSmartLabel").textContent = `${next.smartWaitMinutes} min`;
+    document.getElementById("simTradBar").style.width = `${Math.round((next.traditionalWaitMinutes / maxW) * 100)}%`;
+    document.getElementById("simSmartBar").style.width = `${Math.round((next.smartWaitMinutes / maxW) * 100)}%`;
+  };
+  ["simStudents", "simTraditional", "simSmart"].forEach(id => {
+    document.getElementById(id).oninput = updateSim;
+  });
   icons();
 }
 
 function renderSettings() {
+  const qConfig = normalizeQueueConfig(canteenSettings);
   const breakSummaryRows = FIXED_DAILY_BREAKS.map(brk => {
     const sampleSlots = buildTodayPickupSlots({ now: new Date() }).filter(s => s.breakKey === brk.key);
     return `<div class="fixed-schedule-card">
@@ -1114,6 +1421,17 @@ function renderSettings() {
         <label class="checkbox-row"><input type="checkbox" name="isOpen" ${canteenSettings.isOpen !== false ? "checked" : ""}> Canteen open for student pre-orders</label>
         <label><span>Banner notice (shown on student home page)</span><textarea name="notice" rows="3" maxlength="200" placeholder="Pre-book your favourite campus food and pick it up at the perfect time—fresh, fast and ready.">${escapeHtml(canteenSettings.notice || "")}</textarea></label>
         <label><span>Default pickup slot capacity (for new days)</span><input name="defaultCapacity" type="number" min="1" max="100" step="1" value="${normalizeCapacity(canteenSettings.defaultCapacity, DEFAULT_SLOT_CAPACITY)}" required></label>
+        <fieldset class="break-settings">
+          <legend>Kitchen scheduler & queue estimate config</legend>
+          <p>Used to calculate recommended prep start times, smart slot recommendations, and public queue delay estimates.</p>
+          <div class="break-settings-grid">
+            <label><span>Prep buffer (min)</span><input name="kitchenBufferMinutes" type="number" min="0" max="30" step="1" value="${qConfig.kitchenBufferMinutes}" required></label>
+            <label><span>Workload / extra order (min)</span><input name="kitchenWorkloadPerOrderMinutes" type="number" min="0" max="15" step="1" value="${qConfig.kitchenWorkloadPerOrderMinutes}" required></label>
+            <label><span>Max parallel orders</span><input name="maxParallelOrders" type="number" min="1" max="20" step="1" value="${qConfig.maxParallelOrders}" required></label>
+            <label><span>Pickup counters</span><input name="pickupCounters" type="number" min="1" max="10" step="1" value="${qConfig.pickupCounters}" required></label>
+            <label><span>Avg pickup service (min)</span><input name="pickupServiceMinutes" type="number" min="1" max="15" step="1" value="${qConfig.pickupServiceMinutes}" required></label>
+          </div>
+        </fieldset>
         <fieldset class="break-settings">
           <legend>Fixed daily break schedule (Asia/Kolkata)</legend>
           <p>These 5 daily pickup timings are fixed and reset automatically at midnight IST. Individual slot capacities can be adjusted from the Pickup Slots section without changing timings.</p>
@@ -1132,17 +1450,26 @@ function renderSettings() {
       notify("Default slot capacity must be a whole number between 1 and 100.", true);
       return;
     }
+    const queueConfig = normalizeQueueConfig({
+      kitchenBufferMinutes: form.kitchenBufferMinutes.value,
+      kitchenWorkloadPerOrderMinutes: form.kitchenWorkloadPerOrderMinutes.value,
+      maxParallelOrders: form.maxParallelOrders.value,
+      pickupCounters: form.pickupCounters.value,
+      pickupServiceMinutes: form.pickupServiceMinutes.value
+    });
     const nextSettings = {
       ...canteenSettings,
       isOpen,
       notice,
-      defaultCapacity
+      defaultCapacity,
+      ...queueConfig
     };
     try {
       await setDoc(doc(db, "settings", "canteen"), {
         isOpen,
         notice,
         defaultCapacity,
+        ...queueConfig,
         updatedAt: serverTimestamp()
       }, { merge: true });
       canteenSettings = nextSettings;
@@ -1157,9 +1484,11 @@ function renderSettings() {
 function showPanel(panel) {
   activePanel = panel;
   document.getElementById("sidebar")?.classList.remove("open");
+  document.getElementById("sidebarBackdrop")?.classList.remove("open");
   document.querySelectorAll("[data-panel]").forEach(button => button.classList.toggle("active", button.dataset.panel === panel));
   const renderers = {
     overview: renderOverview,
+    kitchen: renderKitchen,
     orders: renderOrders,
     menu: renderMenu,
     slots: renderSlots,
@@ -1288,8 +1617,37 @@ function startDailyRolloverWatcher() {
   }, 30000);
 }
 
+function toggleAdminSidebar() {
+  const isMobile = window.matchMedia("(max-width: 900px)").matches;
+  const sidebar = document.getElementById("sidebar");
+  const backdrop = document.getElementById("sidebarBackdrop");
+  const toggleBtn = document.getElementById("menuToggle");
+  if (isMobile) {
+    const open = sidebar.classList.toggle("open");
+    backdrop?.classList.toggle("open", open);
+    toggleBtn?.setAttribute("aria-expanded", String(open));
+  } else {
+    const collapsed = document.body.classList.toggle("sidebar-collapsed");
+    try { localStorage.setItem("bvc-admin-sidebar-collapsed", collapsed ? "1" : "0"); } catch (_) {}
+    toggleBtn?.setAttribute("aria-expanded", String(!collapsed));
+  }
+}
+
+try {
+  if (localStorage.getItem("bvc-admin-sidebar-collapsed") === "1" && !window.matchMedia("(max-width: 900px)").matches) {
+    document.body.classList.add("sidebar-collapsed");
+    document.getElementById("menuToggle")?.setAttribute("aria-expanded", "false");
+  }
+} catch (_) {}
+
 document.querySelectorAll("[data-panel]").forEach(button => button.onclick = () => showPanel(button.dataset.panel));
-document.getElementById("menuToggle").onclick = () => document.getElementById("sidebar").classList.toggle("open");
+document.getElementById("menuToggle").onclick = toggleAdminSidebar;
+document.getElementById("sidebarBackdrop")?.addEventListener("click", () => {
+  document.getElementById("sidebar")?.classList.remove("open");
+  document.getElementById("sidebarBackdrop")?.classList.remove("open");
+  document.getElementById("menuToggle")?.setAttribute("aria-expanded", "false");
+});
+window.setTimeout(hideAppLoader, 4500);
 document.getElementById("adminSignOut").onclick = () => {
   clearListeners();
   signOut(auth);
@@ -1345,6 +1703,7 @@ onAuthStateChanged(auth, async user => {
       onSnapshot(collection(db, "orders"), snapshot => {
         orders = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
         if (activePanel === "overview") renderOverview();
+        if (activePanel === "kitchen") renderKitchen();
         if (activePanel === "orders") renderOrders();
         if (activePanel === "slots") renderSlots();
         if (activePanel === "students") renderStudents();
@@ -1369,6 +1728,7 @@ onAuthStateChanged(auth, async user => {
         dataReady = menuReady && slotsReady;
         if (activePanel === "slots") renderSlots();
         if (activePanel === "overview") renderOverview();
+        if (activePanel === "kitchen") renderKitchen();
       }, error => notify(`Could not read live pickup slots: ${error.message}`, true))
     );
     unsubscribers.push(
@@ -1394,7 +1754,9 @@ onAuthStateChanged(auth, async user => {
       }, error => notify(`Could not read student accounts: ${error.message}`, true))
     );
     showPanel(activePanel);
+    hideAppLoader();
   } catch (error) {
+    hideAppLoader();
     notify(`Could not verify administrator access: ${error.message}`, true);
   }
 });

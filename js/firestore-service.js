@@ -3,6 +3,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
 import { db } from "./firebase.js";
 import { getIstDateKey } from "./pickup-schedule.mjs";
+import { computeQueueEstimates } from "./queue-intelligence.mjs";
 
 export function listenMenu(onData, onError) {
   return onSnapshot(collection(db, "menuItems"), snapshot => {
@@ -62,13 +63,13 @@ export function listenPublicQueue(onData, onError) {
 }
 
 export async function publishPublicQueue(orders, options = {}) {
-  const { isOpen = true, changedOnly = false, previousState = null } = options;
+  const { isOpen = true, changedOnly = false, previousState = null, queueSettings = {} } = options;
   const terminalStatuses = new Set(["Collected", "Rejected", "Cancelled"]);
   const orderNumber = order => /^\d{5}$/.test(order.id || "")
     ? order.id
     : String(order.tokenSequence).padStart(5, "0");
   const activeOrders = orders.filter(order => !terminalStatuses.has(order.status));
-  const count = status => activeOrders.filter(order => order.status === status).length;
+  const estimates = computeQueueEstimates({ orders: activeOrders, settings: queueSettings });
   const currentServing = activeOrders
     .filter(order => order.status === "Ready to Collect")
     .sort((a, b) => (a.tokenSequence || 0) - (b.tokenSequence || 0))[0];
@@ -101,15 +102,21 @@ export async function publishPublicQueue(orders, options = {}) {
   }
 
   await setDoc(doc(db, "liveQueue", "summary"), {
-    confirmedCount: count("Confirmed"),
-    preparingCount: count("Preparing"),
-    readyCount: count("Ready to Collect"),
+    pendingCount: estimates.pendingCount,
+    confirmedCount: estimates.confirmedCount,
+    preparingCount: estimates.preparingCount,
+    readyCount: estimates.readyCount,
+    publicBoardCount: estimates.publicBoardCount,
     currentServingToken: currentServing
       ? orderNumber(currentServing)
       : "",
     isOpen: isOpen !== false,
-    estimatedWaitingTime: (count("Order Placed") + count("Confirmed") + count("Preparing")) * 2,
-    currentQueueLoad: activeOrders.length,
+    estimatedPrepDelay: estimates.estimatedPrepDelay,
+    estimatedPickupDelay: estimates.estimatedPickupDelay,
+    estimatedWaitingTime: estimates.estimatedWaitingTime,
+    pickupCounters: estimates.pickupCounters,
+    pickupServiceMinutes: estimates.pickupServiceMinutes,
+    currentQueueLoad: estimates.activeCount,
     updatedAt: serverTimestamp()
   });
 
@@ -238,6 +245,8 @@ export async function placeFirestoreOrder({ userId, customerName, customerPhone 
       tokenSequence,
       pickupSlotId: slotId,
       pickupSlot: slot.label,
+      pickupStartAt: slot.startsAt,
+      ...(slot.endsAt ? { pickupEndAt: slot.endsAt } : {}),
       totalAmount,
       paymentMethod,
       paymentStatus,
@@ -354,9 +363,17 @@ export async function advanceFirestoreOrder(orderId, nextStatus) {
       throw new Error("This order status has already changed. Refresh the order board.");
     }
 
+    const lifecycleField = {
+      Confirmed: "confirmedAt",
+      Preparing: "preparationStartedAt",
+      "Ready to Collect": "readyAt",
+      Collected: "collectedAt"
+    }[nextStatus];
+    const timestamp = serverTimestamp();
     transaction.update(orderRef, {
       status: nextStatus,
-      updatedAt: serverTimestamp()
+      updatedAt: timestamp,
+      ...(lifecycleField ? { [lifecycleField]: timestamp } : {})
     });
     transaction.set(
       doc(db, "users", order.userId, "notifications", notificationId(orderId, nextStatus)),

@@ -78,3 +78,70 @@
 .order-break-pill{display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;font-size:10px;font-weight:800;white-space:nowrap}
 .order-break-pill.morning{background:#fff8eb;border:1px solid #fde68a;color:#92400e}
 .order-break-pill.lunch{background:#eef6f0;border:1px solid #cce8d2;color:#15803d}
+
+
+/* Admin Sidebar Toggle (Desktop Collapse + Mobile Drawer Backdrop) */
+.admin-topbar #menuToggle,.admin-menu-toggle{display:grid!important;place-items:center;flex-shrink:0}
+.admin-sidebar{transition:transform .22s ease,width .22s ease}
+.admin-main{transition:margin-left .22s ease,width .22s ease}
+body.sidebar-collapsed .admin-sidebar{transform:translateX(-100%)}
+body.sidebar-collapsed .admin-main{margin-left:0;width:100%}
+.admin-sidebar-backdrop{display:none;position:fixed;inset:0;background:rgba(12,24,16,.45);z-index:65;backdrop-filter:blur(2px)}
+@media(max-width:900px){.admin-sidebar-backdrop.open{display:block}}
+
+/* Crowd rush badge inside Today's Pickup Slots */
+.slot-rush-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px}
+.slot-rush-badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:10px;font-weight:800}
+.slot-rush-badge.tone-green{background:#eaf7ee;color:#15803d}
+.slot-rush-badge.tone-orange{background:#fff7ed;color:#c2410c}
+.slot-rush-badge.tone-red{background:#fef2f2;color:#b91c1c}
+.slot-rush-badge.tone-grey{background:#f3f4f6;color:#4b5563}
+
+/* Smart Kitchen Preparation Scheduler */
+.kitchen-overview-widget{margin:16px 0;padding:18px;background:#fff;border:1px solid var(--border);border-radius:18px}
+.kitchen-stat-strip{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-bottom:14px}
+.kitchen-stat-strip>div{padding:10px 12px;border:1px solid var(--border);border-radius:12px;background:#f8faf8;display:grid;gap:2px}
+.kitchen-stat-strip span{font-size:10px;color:var(--muted);font-weight:700}
+.kitchen-stat-strip strong{font-size:20px;line-height:1.1}
+.kitchen-stat-strip .tone-orange strong{color:#c2410c}
+.kitchen-stat-strip .tone-red strong{color:#b91c1c}
+.kitchen-stat-strip .tone-blue strong{color:#1d4ed8}
+.kitchen-stat-strip .tone-green strong{color:#15803d}
+.slot-summary-card.tone-blue{background:#eff6ff;border-color:#bfdbfe}
+.slot-summary-card.tone-blue strong{color:#1d4ed8}
+.slot-summary-card.tone-orange{background:#fff7ed;border-color:#fed7aa}
+.slot-summary-card.tone-orange strong{color:#c2410c}
+.kitchen-priority-pill{display:inline-flex;align-items:center;padding:4px 9px;border-radius:999px;font-size:10px;font-weight:800;white-space:nowrap}
+.kitchen-priority-pill.tone-green{background:#eaf7ee;color:#15803d}
+.kitchen-priority-pill.tone-orange{background:#fff7ed;color:#c2410c}
+.kitchen-priority-pill.tone-red{background:#fef2f2;color:#b91c1c}
+.kitchen-priority-pill.tone-blue{background:#eff6ff;color:#1d4ed8}
+.kitchen-table{min-width:920px}
+.kitchen-countdown-cell{font-variant-numeric:tabular-nums;font-weight:800;white-space:nowrap}
+.kitchen-actions{display:flex;gap:6px;align-items:center}
+.kitchen-action-btn{height:32px!important;padding:0 10px!important;font-size:11px!important;white-space:nowrap}
+.kitchen-reject-btn{width:auto!important;height:32px!important;margin:0!important;padding:0 10px!important;font-size:11px!important}
+.muted-cell{color:var(--muted);font-size:10px}
+.kitchen-assumption-note{margin:12px 0 0;padding:10px 12px;border-radius:10px;background:#f7f9f7;border:1px solid var(--border);color:var(--muted);font-size:11px;line-height:1.5}
+
+/* Queue Impact Analytics & Simulator */
+.analytics-section-title{margin:18px 0 10px;font-size:16px;color:var(--text)}
+.analytics-filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.analytics-filters select{height:38px;padding:0 11px;border:1px solid var(--border);border-radius:10px;background:#fff;color:var(--text);font-size:12px;font-weight:700}
+.simulator-card{margin-top:16px;padding:20px;background:#fff;border:1px solid #cce8d2;border-radius:18px;box-shadow:0 10px 28px rgba(18,55,42,.06)}
+.simulator-head h2{margin:6px 0 3px;font-size:20px}
+.simulator-head small{color:var(--muted);font-size:12px}
+.simulator-badge{display:inline-flex;padding:4px 10px;border-radius:999px;background:#fff8eb;border:1px solid #fde68a;color:#92400e;font-size:10px;font-weight:900;letter-spacing:.04em;text-transform:uppercase}
+.simulator-grid{display:grid;grid-template-columns:minmax(220px,.85fr) minmax(0,1.15fr);gap:18px;margin-top:16px;align-items:center}
+.simulator-inputs{display:grid;gap:10px}
+.simulator-inputs label{display:grid;gap:5px;font-size:11px;font-weight:800;color:var(--muted)}
+.simulator-inputs input{height:40px;padding:0 12px;border:1px solid var(--border);border-radius:10px;background:#f8faf8;color:var(--text);font-size:14px;font-weight:700}
+.sim-metric-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.sim-metric-grid>div{padding:12px;border:1px solid var(--border);border-radius:12px;background:#f8faf8;display:grid;gap:4px;text-align:center}
+.sim-metric-grid span{font-size:10px;color:var(--muted);font-weight:700}
+.sim-metric-grid strong{font-size:20px;color:var(--text)}
+.sim-metric-grid .tone-green{background:#eefaf1;border-color:#b8dfc2}
+.sim-metric-grid .tone-green strong{color:#15803d}
+
+@media(max-width:900px){.simulator-grid{grid-template-columns:1fr}.kitchen-stat-strip{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:560px){.kitchen-stat-strip{grid-template-columns:repeat(2,minmax(0,1fr))}.sim-metric-grid{grid-template-columns:1fr}}

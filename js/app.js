@@ -6,6 +6,7 @@ import {
   listenCanteenSettings,
   listenMenu,
   listenPickupSlots,
+  listenPublicQueue,
   listenUserOrders,
   placeFirestoreOrder
 } from "./firestore-service.js";
@@ -15,12 +16,17 @@ import { startNotificationCenter } from "./notification-center.js";
 import {
   FIXED_DAILY_BREAKS,
   filterTodayFixedSlots,
+  formatIstTime,
   formatSlotTimeRange,
   getSlotStudentStatus,
   isEatingTime,
   slotBreakKey,
   toDate
 } from "./pickup-schedule.mjs";
+import {
+  estimateOverallRush,
+  recommendBestSlot
+} from "./queue-intelligence.mjs";
 
 let menuItems = demoMenuItems.map(item => ({
   ...item,
@@ -35,6 +41,16 @@ let canteenSettings = { isOpen: true, notice: "", defaultCapacity: 10 };
 let menuLoadedFromFirestore = false;
 let ordersLoaded = false;
 let ordersError = "";
+let liveQueueSummary = {};
+let lastRushUpdateAt = null;
+let checkoutInvalidSlotNotice = "";
+
+function hideAppLoader() {
+  const loader = document.getElementById("appLoader");
+  if (!loader || loader.classList.contains("is-hidden")) return;
+  loader.classList.add("is-hidden");
+  window.setTimeout(() => loader.remove(), 350);
+}
 
 let cart = [];
 let currentRoute = "home";
@@ -264,12 +280,45 @@ function renderHome() {
   ];
   const isOpen = canteenSettings.isOpen !== false;
   const slotInfo = nextSlotSummary();
+  const now = new Date();
+  const rush = estimateOverallRush(pickupSlots, now);
+  const homeRec = recommendBestSlot({
+    slots: pickupSlots,
+    now,
+    prepMinutes: 5,
+    activeOrdersCount: Number(liveQueueSummary.currentQueueLoad) || 0,
+    settings: canteenSettings
+  });
+  const queueCount = Number(liveQueueSummary.currentQueueLoad) || 0;
+  const lastUpdatedLabel = lastRushUpdateAt ? formatIstTime(lastRushUpdateAt) : "Live";
+  const rushWidgetMarkup = `<section class="section rush-widget-section" aria-label="Live Canteen Rush">
+    <div class="rush-widget">
+      <div class="rush-widget-head">
+        <div>
+          <span class="rush-kicker"><i data-lucide="activity"></i> Expected Pickup Demand</span>
+          <h2>Live Canteen Rush</h2>
+        </div>
+        <span class="slot-status-pill tone-${rush.tone}">${escapeHtml(isOpen ? rush.label : "Closed")}${isOpen && rush.capacity ? ` · ${rush.percent}%` : ""}</span>
+      </div>
+      <div class="rush-metrics-grid">
+        <div><span>Upcoming slot</span><strong>${escapeHtml(slotInfo.label)}</strong></div>
+        <div><span>Available capacity</span><strong>${rush.remaining} / ${rush.capacity}</strong></div>
+        <div><span>Current queue</span><strong>${queueCount} active</strong></div>
+        <div><span>Recommended pickup</span><strong>${homeRec.recommended ? escapeHtml(slotTimeLabel(homeRec.recommended.slot)) : "Unavailable"}</strong></div>
+      </div>
+      <div class="rush-widget-foot">
+        <small>Updated ${escapeHtml(lastUpdatedLabel)} IST · Estimated from pre-order bookings, not physical sensors.</small>
+        <button type="button" class="text-button" data-route="menu">Pre-order now <i data-lucide="arrow-right"></i></button>
+      </div>
+    </div>
+  </section>`;
   document.getElementById("mainContent").innerHTML = `
     <section class="hero">
       <div class="hero-copy"><span class="eyebrow"><i class="eyebrow-dot"></i> Smart pre-order is ${isOpen ? "live" : "paused"}</span><h1>Skip the queue.<br><em>Own your break.</em></h1><p>${escapeHtml(canteenSettings.notice || "Pre-book your favourite campus food and pick it up at the perfect time—fresh, fast and ready.")}</p><div class="hero-actions"><button class="primary-btn" data-route="menu">Order now <i data-lucide="arrow-right"></i></button><button class="secondary-btn" data-route="orders"><i data-lucide="scan-line"></i> Track order</button></div></div>
       <div class="hero-image"><img src="${escapeHtml(imageUrl("https://images.unsplash.com/photo-1633945274405-b6c8069047b0?auto=format&fit=crop&w=1200&q=88"))}" alt="Fresh South Indian dosa meal" fetchpriority="high" onerror="this.onerror=null;this.src='${demoMenuItems[1].imageUrl}'"></div>
       <div class="live-card"><div class="live-card-head"><h3>Next pickup slot</h3><span class="open-pill ${isOpen ? "" : "closed"}">${isOpen ? "Canteen open" : "Canteen closed"}</span></div><div class="countdown-row"><span>Starts in</span><strong>${escapeHtml(slotInfo.eta)}</strong></div><div class="progress-track"><span style="width:${slotInfo.progress}%"></span></div><div class="countdown-row"><span>Next slot</span><strong>${escapeHtml(slotInfo.label)}</strong></div></div>
     </section>
+    ${rushWidgetMarkup}
     <section class="section"><div class="section-head"><div><h2>What are you craving?</h2><p>Choose a category</p></div></div><div class="category-grid">${cats.map(([name, src]) => `<button class="category-card" data-category="${escapeHtml(name)}"><img src="${escapeHtml(src)}" alt="${escapeHtml(name)}" loading="lazy" onerror="this.onerror=null;this.src='${demoImage}'"><strong>${escapeHtml(name)}</strong></button>`).join("")}</div></section>
     <section class="section"><div class="section-head"><div><h2>Popular right now</h2><p>Campus favourites, freshly prepared</p></div><button class="text-button" data-route="menu">View menu <i data-lucide="arrow-right"></i></button></div><div class="food-grid">${popular.map(foodCard).join("")}</div></section>
   `;
@@ -364,24 +413,48 @@ function renderCheckout() {
   const prepMinutes = Math.max(...cart.map(item => Number(item.time) || 1));
   const isOpen = canteenSettings.isOpen !== false;
   const todaySlots = filterTodayFixedSlots(pickupSlots, now);
-  const evaluated = todaySlots.map(slot => ({
-    slot,
-    breakKey: slotBreakKey(slot),
-    status: getSlotStudentStatus(slot, { now, prepMinutes })
-  }));
+  const globalRec = recommendBestSlot({
+    slots: pickupSlots,
+    now,
+    prepMinutes,
+    activeOrdersCount: Number(liveQueueSummary.currentQueueLoad) || 0,
+    settings: canteenSettings
+  });
+  const evaluated = globalRec.evaluated;
   const feasibleAll = evaluated.filter(entry => entry.status.selectable);
-  const recommended = feasibleAll[0] || null;
   const eatingNow = isEatingTime(now);
 
-  // Pick a default break on first entry or if unset: recommended slot's break, else morning/lunch.
+  // Pick a default break on first entry or if unset: recommended slot's break, else morning.
   if (checkoutBreakKey !== "morning" && checkoutBreakKey !== "lunch") {
-    checkoutBreakKey = recommended?.breakKey || "morning";
+    checkoutBreakKey = globalRec.recommended?.breakKey || "morning";
   }
+
+  const breakRec = recommendBestSlot({
+    slots: pickupSlots,
+    now,
+    prepMinutes,
+    breakKey: checkoutBreakKey,
+    activeOrdersCount: Number(liveQueueSummary.currentQueueLoad) || 0,
+    settings: canteenSettings
+  });
+  const recommended = breakRec.recommended || globalRec.recommended || null;
+  const recommendationReason = breakRec.recommended ? breakRec.reason : globalRec.reason;
 
   const breakSlots = evaluated.filter(entry => entry.breakKey === checkoutBreakKey);
   const feasibleInBreak = breakSlots.filter(entry => entry.status.selectable);
+  const previousSlotId = checkoutSlotId;
   const currentSlotValid = feasibleInBreak.find(entry => entry.slot.id === checkoutSlotId);
-  const selectedEntry = currentSlotValid || feasibleInBreak[0] || null;
+  if (previousSlotId && !currentSlotValid) {
+    const prevObj = evaluated.find(entry => entry.slot.id === previousSlotId);
+    if (prevObj && prevObj.breakKey === checkoutBreakKey) {
+      checkoutInvalidSlotNotice = `${slotTimeLabel(prevObj.slot)} is now ${prevObj.status.label.toLowerCase()}. Please choose the next available slot.`;
+    } else {
+      checkoutInvalidSlotNotice = "";
+    }
+  } else {
+    checkoutInvalidSlotNotice = "";
+  }
+  const selectedEntry = currentSlotValid || breakRec.recommended || feasibleInBreak[0] || null;
   const selectedSlot = selectedEntry?.slot || null;
   checkoutSlotId = selectedSlot?.id || null;
 
@@ -437,9 +510,13 @@ function renderCheckout() {
     ? `<div class="slot-alert-banner"><strong>Today’s pickup slots are not open yet.</strong><span>Please check back shortly or contact the canteen.</span></div>`
     : !feasibleAll.length
       ? `<div class="slot-alert-banner"><strong>${eatingNow ? "It’s currently eating time." : "All pickup slots for today are full or closed."}</strong><span>No pickup bookings can be accepted right now.</span></div>`
-      : recommended && recommended.breakKey !== checkoutBreakKey
-        ? `<div class="slot-tip-banner"><span>Next recommended slot is in <strong>${escapeHtml(recommended.slot.breakName)}</strong> (${escapeHtml(slotTimeLabel(recommended.slot))}).</span><button type="button" class="text-button" data-break-choice="${escapeHtml(recommended.breakKey)}">Switch</button></div>`
-        : "";
+      : checkoutInvalidSlotNotice
+        ? `<div class="slot-alert-banner"><strong>Selected slot unavailable</strong><span>${escapeHtml(checkoutInvalidSlotNotice)}</span></div>`
+        : recommended && recommended.breakKey !== checkoutBreakKey
+          ? `<div class="slot-tip-banner"><span>Next recommended slot is in <strong>${escapeHtml(recommended.slot.breakName)}</strong> (${escapeHtml(slotTimeLabel(recommended.slot))}).</span><button type="button" class="text-button" data-break-choice="${escapeHtml(recommended.breakKey)}">Switch</button></div>`
+          : recommendationReason && breakRec.recommended
+            ? `<div class="slot-tip-banner"><span><i data-lucide="sparkles" style="width:14px;height:14px;vertical-align:-2px;margin-right:4px"></i>${escapeHtml(recommendationReason)}</span></div>`
+            : "";
 
   document.getElementById("mainContent").innerHTML = `<div class="checkout-page"><div class="checkout-heading"><span class="checkout-kicker">Secure checkout preview</span><h1 class="page-title">Almost yours.</h1><p>Select your break first, then choose an available pickup time (prep time: ${prepMinutes} min).</p></div>${isOpen ? "" : `<div class="empty-state" style="padding:20px 0 10px"><h2>Canteen is currently closed</h2><p>New orders are paused until an administrator re-opens the canteen.</p></div>`}<div class="checkout-layout"><div><section class="slot-panel"><div class="checkout-section-heading"><span class="checkout-section-icon"><i data-lucide="clock-3"></i></span><div><h3>1. Choose break</h3><p>Today’s fixed daily breaks · Asia/Kolkata (IST)</p></div></div><div class="break-choice-grid">${breakCardsMarkup}</div>${allClosedBanner}<div class="slot-step-divider"><h3>2. Choose ${escapeHtml(currentBreakMeta.name)} slot</h3><small>Eating time ${escapeHtml(currentBreakMeta.eatingLabel)} is reserved for eating.</small></div><div class="slot-grid">${slotCardsMarkup}</div></section><section class="payment-panel" id="paymentPanel" style="margin-top:12px"><div class="checkout-section-heading"><span class="checkout-section-icon"><i data-lucide="credit-card"></i></span><div><h3>3. Payment method</h3><p>Realistic demo checkout. No real money is charged.</p></div></div><div class="payment-method-grid">${[["UPI", "qr-code", "UPI App / QR"], ["Card", "credit-card", "Credit / Debit Card"]].map(([val, icon, label]) => `<button type="button" class="payment-option ${checkoutPaymentMethod === val ? "selected" : ""}" data-payment="${escapeHtml(val)}"><i data-lucide="${icon}"></i><strong>${escapeHtml(label)}</strong><span></span></button>`).join("")}</div><div class="payment-preview" id="paymentPreview"></div></section></div><aside class="summary-card checkout-summary"><span class="summary-label">Order total</span><strong class="checkout-total">${rupees(subtotal)}</strong><div class="summary-row"><span>Items</span><strong>${cart.reduce((n, i) => n + i.qty, 0)}</strong></div><div class="summary-row"><span>Break</span><strong id="summaryBreakLabel">${selectedSlot ? escapeHtml(selectedSlot.breakName || currentBreakMeta.name) : "—"}</strong></div><div class="summary-row"><span>Pickup</span><strong id="summaryPickupLabel">${selectedSlot ? escapeHtml(slotTimeLabel(selectedSlot)) : "Unavailable"}</strong></div><div class="checkout-flow-note"><span>1. Reserve slot</span>→<span>2. Pay</span>→<span>3. Confirmed</span></div><button class="checkout-btn" id="placeOrder" ${selectedSlot && isOpen ? "" : "disabled"}>${!isOpen ? "Canteen closed" : selectedSlot ? (checkoutPaymentMethod === "UPI" ? `Pay ${rupees(subtotal)} via UPI` : `Pay ${rupees(subtotal)} by Card`) : feasibleAll.length ? "Select an available break" : "All slots full or closed"}</button><small class="payment-disclaimer">Prototype demo checkout — no real payment is processed or card data saved.</small></aside></div></div>`;
   bindDynamic();
@@ -1076,6 +1153,7 @@ cart = readSavedCart(GUEST_CART_KEY);
 favoriteIds = new Set(readFavoriteIds());
 renderHome();
 updateCartCount();
+window.setTimeout(hideAppLoader, 3500);
 onAuthStateChanged(auth, async user => {
   clearListeners();
   currentUser = user;
@@ -1093,6 +1171,7 @@ onAuthStateChanged(auth, async user => {
     updateCartCount();
     navigate(location.hash.slice(1) || "home");
     startPublicListeners();
+    hideAppLoader();
     return;
   }
   cart = mergeCarts(readSavedCart(`bvc-cart-${user.uid}`), readSavedCart(GUEST_CART_KEY));
@@ -1172,6 +1251,7 @@ onAuthStateChanged(auth, async user => {
     })
   );
   navigate(location.hash.slice(1) || "home");
+  hideAppLoader();
 }, error => {
   currentUser = null;
   currentAuthUser = null;
@@ -1182,6 +1262,7 @@ onAuthStateChanged(auth, async user => {
   updateCartCount();
   navigate(location.hash.slice(1) || "home");
   startPublicListeners();
+  hideAppLoader();
   toast(`Authentication unavailable: ${error.message}`, "error");
 });
 
@@ -1220,5 +1301,12 @@ function startPublicListeners() {
       if (currentRoute === "home") renderHome();
       if (currentRoute === "checkout") renderCheckout();
     }, error => toast(`Pickup slots could not sync: ${error.message}`, "error"))
+  );
+  unsubscribers.push(
+    listenPublicQueue((records, summary) => {
+      liveQueueSummary = summary || {};
+      lastRushUpdateAt = new Date();
+      if (currentRoute === "home") renderHome();
+    }, () => {})
   );
 }

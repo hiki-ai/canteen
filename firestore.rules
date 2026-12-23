@@ -277,11 +277,18 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly([
           'userId', 'customerName', 'customerPhone', 'customerRollNumber', 'breakName',
           'items', 'prepMinutes', 'tokenSequence',
-          'pickupSlotId', 'pickupSlot', 'totalAmount', 'paymentMethod',
+          'pickupSlotId', 'pickupSlot', 'pickupStartAt', 'pickupEndAt',
+          'totalAmount', 'paymentMethod',
           'paymentStatus', 'status', 'isDemo', 'createdAt', 'updatedAt'
         ])
         && (!('customerRollNumber' in request.resource.data) || request.resource.data.customerRollNumber is string)
         && (!('breakName' in request.resource.data) || request.resource.data.breakName is string)
+        && (!('pickupStartAt' in request.resource.data)
+          || request.resource.data.pickupStartAt
+            == getAfter(/databases/$(database)/documents/pickupSlots/$(request.resource.data.pickupSlotId)).data.startsAt)
+        && (!('pickupEndAt' in request.resource.data)
+          || request.resource.data.pickupEndAt
+            == getAfter(/databases/$(database)/documents/pickupSlots/$(request.resource.data.pickupSlotId)).data.endsAt)
         && request.resource.data.userId == request.auth.uid
         && request.resource.data.customerName is string
         && request.resource.data.customerName.size() > 0
@@ -341,7 +348,10 @@ service cloud.firestore {
       allow update: if (
         isAdmin()
         && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['status', 'updatedAt', 'rejectedBy', 'inventoryReleased'])
+          .hasOnly([
+            'status', 'updatedAt', 'rejectedBy', 'inventoryReleased',
+            'confirmedAt', 'preparationStartedAt', 'readyAt', 'collectedAt'
+          ])
         && (
           (
             request.resource.data.status == 'Rejected'
@@ -358,21 +368,25 @@ service cloud.firestore {
           (
             resource.data.status == 'Order Placed'
             && request.resource.data.status in ['Confirmed', 'Rejected']
+            && (!('confirmedAt' in request.resource.data) || request.resource.data.confirmedAt == request.time)
             && existsAfter(/databases/$(database)/documents/users/$(resource.data.userId)/notifications/$(orderId + '_' + request.resource.data.status))
           )
           || (
             resource.data.status == 'Confirmed'
             && request.resource.data.status in ['Preparing', 'Rejected']
+            && (!('preparationStartedAt' in request.resource.data) || request.resource.data.preparationStartedAt == request.time)
             && existsAfter(/databases/$(database)/documents/users/$(resource.data.userId)/notifications/$(orderId + '_' + request.resource.data.status))
           )
           || (
             resource.data.status == 'Preparing'
             && request.resource.data.status == 'Ready to Collect'
+            && (!('readyAt' in request.resource.data) || request.resource.data.readyAt == request.time)
             && existsAfter(/databases/$(database)/documents/users/$(resource.data.userId)/notifications/$(orderId + '_' + request.resource.data.status))
           )
           || (
             resource.data.status == 'Ready to Collect'
             && request.resource.data.status == 'Collected'
+            && (!('collectedAt' in request.resource.data) || request.resource.data.collectedAt == request.time)
             && existsAfter(/databases/$(database)/documents/users/$(resource.data.userId)/notifications/$(orderId + '_' + request.resource.data.status))
           )
         )
@@ -501,9 +515,10 @@ service cloud.firestore {
       allow create, update: if isAdmin()
         && request.resource.data.keys().hasOnly([
           'tokenNumber', 'status', 'pickupTime', 'updatedAt',
-          'confirmedCount', 'preparingCount', 'readyCount',
-          'currentServingToken', 'isOpen', 'estimatedWaitingTime',
-          'currentQueueLoad'
+          'pendingCount', 'confirmedCount', 'preparingCount', 'readyCount',
+          'publicBoardCount', 'currentServingToken', 'isOpen',
+          'estimatedPrepDelay', 'estimatedPickupDelay', 'estimatedWaitingTime',
+          'pickupCounters', 'pickupServiceMinutes', 'currentQueueLoad'
         ]);
       allow delete: if isAdmin();
     }

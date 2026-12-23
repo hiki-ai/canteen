@@ -10,10 +10,19 @@
   <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
 </head>
 <body class="admin-body">
+  <div id="appLoader" class="app-loader" role="status" aria-live="polite" aria-label="Loading Admin Dashboard">
+    <div class="app-loader-card">
+      <div class="app-loader-logo"><b>BVC</b><span class="app-loader-ring"></span></div>
+      <strong>BVC Admin</strong>
+      <small>Syncing kitchen queue & pickup slots…</small>
+      <div class="app-loader-bar"><span></span></div>
+    </div>
+  </div>
+  <div class="admin-sidebar-backdrop" id="sidebarBackdrop"></div>
   <aside class="admin-sidebar" id="sidebar"><div class="admin-brand"><span><b>B</b><i>VC</i></span><strong>BVC Canteen</strong></div><nav>
-    <button class="active" data-panel="overview"><i data-lucide="layout-dashboard"></i><span>Overview</span></button><button data-panel="orders"><i data-lucide="clipboard-list"></i><span>Orders</span></button><button data-panel="menu"><i data-lucide="utensils"></i><span>Menu</span></button><button data-panel="slots"><i data-lucide="clock-3"></i><span>Pickup Slots</span></button><button data-panel="payments"><i data-lucide="wallet-cards"></i><span>Payments</span></button><button data-panel="feedback"><i data-lucide="message-square-heart"></i><span>Feedback</span></button><button data-panel="students"><i data-lucide="users"></i><span>Customers</span></button><button data-panel="analytics"><i data-lucide="chart-no-axes-combined"></i><span>Analytics</span></button><button data-panel="settings"><i data-lucide="settings"></i><span>Settings</span></button>
+    <button class="active" data-panel="overview"><i data-lucide="layout-dashboard"></i><span>Overview</span></button><button data-panel="kitchen"><i data-lucide="chef-hat"></i><span>Kitchen Scheduler</span></button><button data-panel="orders"><i data-lucide="clipboard-list"></i><span>Orders</span></button><button data-panel="menu"><i data-lucide="utensils"></i><span>Menu</span></button><button data-panel="slots"><i data-lucide="clock-3"></i><span>Pickup Slots</span></button><button data-panel="payments"><i data-lucide="wallet-cards"></i><span>Payments</span></button><button data-panel="feedback"><i data-lucide="message-square-heart"></i><span>Feedback</span></button><button data-panel="students"><i data-lucide="users"></i><span>Customers</span></button><button data-panel="analytics"><i data-lucide="chart-no-axes-combined"></i><span>Analytics</span></button><button data-panel="settings"><i data-lucide="settings"></i><span>Settings</span></button>
   </nav><a class="back-link" href="../index.html"><i data-lucide="arrow-left"></i><span>Customer view</span></a></aside>
-  <main class="admin-main"><header class="admin-topbar"><button id="menuToggle" class="icon-btn"><i data-lucide="menu"></i></button><div><small>Admin dashboard</small><strong>Checking access…</strong></div><div class="admin-actions"><div class="notification-center"><button class="icon-btn notification-bell" id="notificationBell" type="button" aria-label="Notifications" aria-expanded="false" hidden><i data-lucide="bell"></i></button><section class="notification-panel" id="notificationPanel" aria-label="Notifications" hidden></section></div><button id="adminSignOut" class="admin-signout">Sign out</button><div class="admin-avatar">AD</div></div></header><div id="adminContent"></div></main>
+  <main class="admin-main"><header class="admin-topbar"><button id="menuToggle" class="icon-btn admin-menu-toggle" type="button" aria-label="Toggle sidebar" aria-expanded="true" aria-controls="sidebar"><i data-lucide="menu"></i></button><div><small>Admin dashboard</small><strong>Checking access…</strong></div><div class="admin-actions"><div class="notification-center"><button class="icon-btn notification-bell" id="notificationBell" type="button" aria-label="Notifications" aria-expanded="false" hidden><i data-lucide="bell"></i></button><section class="notification-panel" id="notificationPanel" aria-label="Notifications" hidden></section></div><button id="adminSignOut" class="admin-signout">Sign out</button><div class="admin-avatar">AD</div></div></header><div id="adminContent"></div></main>
   <script type="module" src="admin.js"></script>
 </body>
 </html>

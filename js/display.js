@@ -23,7 +23,11 @@ function renderQueue(tokens, summary) {
       : `<p class="queue-empty">No tokens</p>`;
   });
   document.getElementById("servingToken").textContent=summary.currentServingToken||"—";
-  document.getElementById("queueSummary").innerHTML=`Canteen <b>${summary.isOpen===false?"CLOSED":"OPEN"}</b> · Queue: ${Number(summary.currentQueueLoad)||0} · Est. wait: ${Number(summary.estimatedWaitingTime)||0} min`;
+  const prepEst = Number(summary.estimatedPrepDelay) || 0;
+  const pickupEst = Number(summary.estimatedPickupDelay) || 0;
+  const pendingCount = Number(summary.pendingCount) || 0;
+  const queueLoad = Number(summary.currentQueueLoad) || 0;
+  document.getElementById("queueSummary").innerHTML=`Canteen <b>${summary.isOpen===false?"CLOSED":"OPEN"}</b> · Active: ${queueLoad}${pendingCount?` (${pendingCount} pending)`:""} · Est. prep: ${prepEst} min · Est. pickup wait: ${pickupEst} min`;
 }
 
 document.getElementById("clock").textContent=new Intl.DateTimeFormat("en-IN",{hour:"2-digit",minute:"2-digit"}).format(new Date());
