@@ -11,6 +11,7 @@ import {
 } from "./firestore-service.js";
 import { demoMenuItems } from "./demo-menu.js";
 import { demoImage, escapeHtml, imageUrl, rupees, toast } from "./utils.js";
+import { startNotificationCenter } from "./notification-center.js";
 
 let menuItems = demoMenuItems.map(item => ({
   ...item,
@@ -39,6 +40,7 @@ let profileData = {};
 let favoriteIds = new Set();
 let unsubscribers = [];
 let currentAuthUser = null;
+let pendingNotificationOrderId = null;
 
 function clearListeners() {
   unsubscribers.forEach(unsub => {
@@ -487,6 +489,14 @@ function renderOrders() {
     document.getElementById("orderDetailsDialog").showModal();
     if (window.lucide) lucide.createIcons();
   });
+  if (pendingNotificationOrderId) {
+    const orderButton = [...document.querySelectorAll("[data-order-details]")]
+      .find(button => button.dataset.orderDetails === pendingNotificationOrderId);
+    if (orderButton) {
+      pendingNotificationOrderId = null;
+      orderButton.click();
+    }
+  }
   document.querySelectorAll(".cancel-order").forEach(button => button.onclick = async () => {
     button.disabled = true;
     try {
@@ -652,6 +662,7 @@ onAuthStateChanged(auth, async user => {
   clearListeners();
   currentUser = user;
   currentAuthUser = user;
+  pendingNotificationOrderId = null;
   ordersLoaded = false;
   ordersError = "";
   userOrders = [];
@@ -703,6 +714,17 @@ onAuthStateChanged(auth, async user => {
   const name = profileData.fullName || user.displayName || user.email || "Customer";
   document.getElementById("profileInitials").textContent = name.split(/\s+/).filter(Boolean).map(part => part[0]).slice(0, 2).join("").toUpperCase() || "ST";
 
+  unsubscribers.push(startNotificationCenter({
+    userId: user.uid,
+    role: "student",
+    bell: document.getElementById("notificationBell"),
+    onViewOrder: notification => {
+      pendingNotificationOrderId = notification.orderId;
+      if (currentRoute === "orders") renderOrders();
+      else navigate("orders");
+    },
+    onError: message => toast(message, "error")
+  }));
   startPublicListeners();
   unsubscribers.push(
     listenUserOrders(user.uid, orders => {

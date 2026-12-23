@@ -118,6 +118,57 @@ service cloud.firestore {
           .hasAny(['role', 'email'])
       );
       allow delete: if isAdmin();
+
+      match /notifications/{notificationId} {
+        allow read: if ownsUser(userId);
+        allow create: if signedIn()
+          && request.resource.data.keys().hasOnly([
+            'orderId', 'status', 'tokenSequence', 'totalAmount',
+            'pickupTime', 'createdAt', 'isRead', 'readAt'
+          ])
+          && request.resource.data.keys().hasAll([
+            'orderId', 'status', 'tokenSequence', 'totalAmount',
+            'pickupTime', 'createdAt', 'isRead', 'readAt'
+          ])
+          && request.resource.data.orderId is string
+          && notificationId == request.resource.data.orderId + '_' + request.resource.data.status
+          && request.resource.data.status in [
+            'Confirmed', 'Preparing', 'Ready to Collect',
+            'Collected', 'Cancelled', 'Rejected'
+          ]
+          && exists(/databases/$(database)/documents/orders/$(request.resource.data.orderId))
+          && orderAfter(request.resource.data.orderId).userId == userId
+          && orderAfter(request.resource.data.orderId).status == request.resource.data.status
+          && get(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.status
+            != request.resource.data.status
+          && request.resource.data.tokenSequence
+            == orderAfter(request.resource.data.orderId).tokenSequence
+          && request.resource.data.totalAmount
+            == orderAfter(request.resource.data.orderId).totalAmount
+          && request.resource.data.pickupTime
+            == orderAfter(request.resource.data.orderId).pickupSlot
+          && request.resource.data.createdAt is timestamp
+          && request.resource.data.isRead == false
+          && request.resource.data.readAt == null
+          && (
+            (
+              isAdmin()
+              && request.resource.data.status in [
+                'Confirmed', 'Preparing', 'Ready to Collect', 'Collected', 'Rejected'
+              ]
+            )
+            || (
+              ownsUser(userId)
+              && request.resource.data.status == 'Cancelled'
+            )
+          );
+        allow update: if ownsUser(userId)
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['isRead', 'readAt'])
+          && request.resource.data.isRead == true
+          && request.resource.data.readAt is timestamp;
+        allow delete: if false;
+      }
     }
 
     match /categories/{categoryId} {
@@ -277,9 +328,7 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/pickupSlots/$(request.resource.data.pickupSlotId))
           .data.startsAt > request.time
             + duration.value(request.resource.data.prepMinutes, 'm')
-        && existsAfter(/databases/$(database)/documents/payments/$(orderId))
-        && getAfter(/databases/$(database)/documents/payments/$(orderId))
-          .data.orderId == orderId;
+        && existsAfter(/databases/$(database)/documents/adminNotifications/$(orderId));
       allow read: if isAdmin() || (
         signedIn() && resource.data.userId == request.auth.uid
       );
@@ -303,18 +352,22 @@ service cloud.firestore {
           (
             resource.data.status == 'Order Placed'
             && request.resource.data.status in ['Confirmed', 'Rejected']
+            && existsAfter(/databases/$(database)/documents/users/$(resource.data.userId)/notifications/$(orderId + '_' + request.resource.data.status))
           )
           || (
             resource.data.status == 'Confirmed'
             && request.resource.data.status in ['Preparing', 'Rejected']
+            && existsAfter(/databases/$(database)/documents/users/$(resource.data.userId)/notifications/$(orderId + '_' + request.resource.data.status))
           )
           || (
             resource.data.status == 'Preparing'
             && request.resource.data.status == 'Ready to Collect'
+            && existsAfter(/databases/$(database)/documents/users/$(resource.data.userId)/notifications/$(orderId + '_' + request.resource.data.status))
           )
           || (
             resource.data.status == 'Ready to Collect'
             && request.resource.data.status == 'Collected'
+            && existsAfter(/databases/$(database)/documents/users/$(resource.data.userId)/notifications/$(orderId + '_' + request.resource.data.status))
           )
         )
       ) || (
@@ -325,6 +378,7 @@ service cloud.firestore {
         && resource.data.inventoryReleased != true
         && request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(['status', 'updatedAt', 'inventoryReleased'])
+        && existsAfter(/databases/$(database)/documents/users/$(resource.data.userId)/notifications/$(orderId + '_' + request.resource.data.status))
         && getAfter(/databases/$(database)/documents/pickupSlots/$(resource.data.pickupSlotId))
           .data.lastOrderId == orderId
         && getAfter(/databases/$(database)/documents/pickupSlots/$(resource.data.pickupSlotId))
@@ -359,6 +413,37 @@ service cloud.firestore {
       );
       allow update: if false;
       allow delete: if isAdmin();
+    }
+
+    match /adminNotifications/{notificationId} {
+      allow read: if isAdmin();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly([
+          'orderId', 'status', 'tokenSequence', 'totalAmount', 'pickupTime',
+          'createdAt', 'isRead', 'readAt', 'customerId'
+        ])
+        && request.resource.data.keys().hasAll([
+          'orderId', 'status', 'tokenSequence', 'totalAmount', 'pickupTime',
+          'createdAt', 'isRead', 'readAt', 'customerId'
+        ])
+        && notificationId == request.resource.data.orderId
+        && request.resource.data.status == 'Order Placed'
+        && !exists(/databases/$(database)/documents/orders/$(notificationId))
+        && orderAfter(notificationId).userId == request.auth.uid
+        && orderAfter(notificationId).status == 'Order Placed'
+        && request.resource.data.customerId == request.auth.uid
+        && request.resource.data.tokenSequence == orderAfter(notificationId).tokenSequence
+        && request.resource.data.totalAmount == orderAfter(notificationId).totalAmount
+        && request.resource.data.pickupTime == orderAfter(notificationId).pickupSlot
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.isRead == false
+        && request.resource.data.readAt == null;
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['isRead', 'readAt'])
+        && request.resource.data.isRead == true
+        && request.resource.data.readAt is timestamp;
+      allow delete: if false;
     }
 
     match /favorites/{favoriteId} {

@@ -27,6 +27,23 @@ export function listenUserOrders(userId, onData, onError) {
   }, onError);
 }
 
+function statusNotification(orderId, order, status) {
+  return {
+    orderId,
+    status,
+    tokenSequence: order.tokenSequence,
+    totalAmount: order.totalAmount,
+    pickupTime: order.pickupSlot || "",
+    createdAt: serverTimestamp(),
+    isRead: false,
+    readAt: null
+  };
+}
+
+function notificationId(orderId, status) {
+  return `${orderId}_${status}`;
+}
+
 export function listenCanteenSettings(onData, onError) {
   return onSnapshot(doc(db, "settings", "canteen"), snapshot => {
     onData(snapshot.exists() ? snapshot.data() : { isOpen: true });
@@ -242,6 +259,14 @@ export async function placeFirestoreOrder({ userId, customerName, customerPhone 
       isDemo: true,
       createdAt: timestamp
     });
+    transaction.set(doc(db, "adminNotifications", orderRef.id), {
+      ...statusNotification(orderRef.id, {
+        tokenSequence,
+        totalAmount,
+        pickupSlot: slot.label
+      }, "Order Placed"),
+      customerId: userId
+    });
 
     return {
       id: orderRef.id,
@@ -283,6 +308,10 @@ export async function rejectFirestoreOrder(orderId, adminUid) {
       updatedAt: timestamp,
       rejectedBy: adminUid
     });
+    transaction.set(
+      doc(db, "users", order.userId, "notifications", notificationId(orderId, "Rejected")),
+      statusNotification(orderId, order, "Rejected")
+    );
     transaction.update(slotRef, {
       bookedOrders: Math.max(0, slotSnapshot.data().bookedOrders - 1),
       lastOrderId: orderId,
@@ -296,6 +325,33 @@ export async function rejectFirestoreOrder(orderId, adminUid) {
         updatedAt: timestamp
       });
     });
+  });
+}
+
+export async function advanceFirestoreOrder(orderId, nextStatus) {
+  const orderRef = doc(db, "orders", orderId);
+  return runTransaction(db, async transaction => {
+    const snapshot = await transaction.get(orderRef);
+    if (!snapshot.exists()) throw new Error("This order no longer exists.");
+    const order = snapshot.data();
+    const allowedNextStatus = {
+      "Order Placed": "Confirmed",
+      Confirmed: "Preparing",
+      Preparing: "Ready to Collect",
+      "Ready to Collect": "Collected"
+    }[order.status];
+    if (allowedNextStatus !== nextStatus) {
+      throw new Error("This order status has already changed. Refresh the order board.");
+    }
+
+    transaction.update(orderRef, {
+      status: nextStatus,
+      updatedAt: serverTimestamp()
+    });
+    transaction.set(
+      doc(db, "users", order.userId, "notifications", notificationId(orderId, nextStatus)),
+      statusNotification(orderId, order, nextStatus)
+    );
   });
 }
 
@@ -325,6 +381,10 @@ export async function cancelFirestoreOrder(orderId, userId) {
       inventoryReleased: true,
       updatedAt: timestamp
     });
+    transaction.set(
+      doc(db, "users", order.userId, "notifications", notificationId(orderId, "Cancelled")),
+      statusNotification(orderId, order, "Cancelled")
+    );
     transaction.update(slotRef, {
       bookedOrders: Math.max(0, slotSnapshot.data().bookedOrders - 1),
       lastOrderId: orderId,

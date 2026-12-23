@@ -4,8 +4,11 @@ import {
 } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
 import { auth, db } from "../js/firebase.js";
 import { demoMenuItems } from "../js/demo-menu.js";
-import { listenCanteenSettings, publishPublicQueue, rejectFirestoreOrder } from "../js/firestore-service.js";
+import {
+  advanceFirestoreOrder, listenCanteenSettings, publishPublicQueue, rejectFirestoreOrder
+} from "../js/firestore-service.js";
 import { DEFAULT_BREAK_SETTINGS, buildUpcomingPickupSlots } from "../js/pickup-schedule.mjs";
+import { startNotificationCenter } from "../js/notification-center.js";
 import { escapeHtml, rupees } from "../js/utils.js";
 
 const content = document.getElementById("adminContent");
@@ -26,6 +29,7 @@ let lastQueueState = null;
 let queueSync = Promise.resolve();
 let scheduleInitialized = false;
 let unsubscribers = [];
+let pendingAdminOrderId = null;
 
 function clearListeners() {
   unsubscribers.forEach(unsub => {
@@ -208,7 +212,7 @@ function renderOrders() {
         ? `<a class="order-customer-phone" href="tel:${escapeHtml(order.customerPhone)}">${escapeHtml(order.customerPhone)}</a>`
         : `<span class="order-customer-phone">No phone provided</span>`;
       const paymentMethod = paymentMethodLabel(order.paymentMethod);
-      return `<article class="order-ticket"><div class="order-ticket-heading"><strong>Order ${escapeHtml(token(order))}</strong><span>${rupees(order.totalAmount || 0)}</span></div><div class="order-customer-info"><b>${escapeHtml(customerName)}</b>${phoneMarkup}</div><small class="order-ticket-id">Order ID: ${escapeHtml(order.id)}</small><p>${contents}<br>${escapeHtml(order.pickupSlot || "")}</p><small>${escapeHtml(paymentMethod)} · ${escapeHtml(order.paymentStatus)}</small>${canReject ? `<button class="admin-reject" data-reject="${escapeHtml(order.id)}">Reject & release stock</button>` : ""}<div class="ticket-actions">${next ? `<button data-advance="${escapeHtml(order.id)}" data-status="${escapeHtml(next)}">${escapeHtml(next)}</button>` : ""}</div></article>`;
+      return `<article class="order-ticket" data-order-card="${escapeHtml(order.id)}"><div class="order-ticket-heading"><strong>Order ${escapeHtml(token(order))}</strong><span>${rupees(order.totalAmount || 0)}</span></div><div class="order-customer-info"><b>${escapeHtml(customerName)}</b>${phoneMarkup}</div><small class="order-ticket-id">Order ID: ${escapeHtml(order.id)}</small><p>${contents}<br>${escapeHtml(order.pickupSlot || "")}</p><small>${escapeHtml(paymentMethod)} · ${escapeHtml(order.paymentStatus)}</small>${canReject ? `<button class="admin-reject" data-reject="${escapeHtml(order.id)}">Reject & release stock</button>` : ""}<div class="ticket-actions">${next ? `<button data-advance="${escapeHtml(order.id)}" data-status="${escapeHtml(next)}">${escapeHtml(next)}</button>` : ""}</div></article>`;
     }).join("")}</section>`;
   }).join("");
   content.innerHTML = `<div id="adminNotice" class="admin-notice" hidden></div><div class="admin-title"><div><h1>Live order board</h1><small>Changes sync from Firestore snapshots</small></div><div class="admin-order-actions"><button id="reconcileQueue" class="admin-primary">Reconcile public queue</button><button id="deleteAllOrders" class="admin-danger" ${orders.length ? "" : "disabled"}>Delete all orders</button></div></div><div class="kanban">${columns}</div>`;
@@ -217,10 +221,7 @@ function renderOrders() {
   content.querySelectorAll("[data-advance]").forEach(button => button.onclick = async () => {
     button.disabled = true;
     try {
-      await updateDoc(doc(db, "orders", button.dataset.advance), {
-        status: button.dataset.status,
-        updatedAt: serverTimestamp()
-      });
+      await advanceFirestoreOrder(button.dataset.advance, button.dataset.status);
     } catch (error) {
       notify(`Could not update this order: ${error.message}`, true);
       button.disabled = false;
@@ -236,7 +237,21 @@ function renderOrders() {
       button.disabled = false;
     }
   });
+  focusPendingAdminOrder();
   icons();
+}
+
+function focusPendingAdminOrder() {
+  if (!pendingAdminOrderId) return;
+  const orderCard = [...content.querySelectorAll("[data-order-card]")]
+    .find(card => card.dataset.orderCard === pendingAdminOrderId);
+  if (!orderCard) return;
+  pendingAdminOrderId = null;
+  window.requestAnimationFrame(() => {
+    orderCard.scrollIntoView({ behavior: "smooth", block: "center" });
+    orderCard.classList.add("notification-highlight");
+    window.setTimeout(() => orderCard.classList.remove("notification-highlight"), 2200);
+  });
 }
 
 async function deleteAllOrders() {
@@ -917,6 +932,17 @@ onAuthStateChanged(auth, async user => {
     document.querySelector(".admin-topbar small").textContent = "Live Firestore dashboard";
     document.querySelector(".admin-topbar strong").textContent = user.email || "Administrator";
     document.querySelector(".admin-avatar").textContent = (user.email || "AD").slice(0, 2).toUpperCase();
+    unsubscribers.push(startNotificationCenter({
+      userId: user.uid,
+      role: "admin",
+      bell: document.getElementById("notificationBell"),
+      onViewOrder: notification => {
+        pendingAdminOrderId = notification.orderId;
+        showPanel("orders");
+        focusPendingAdminOrder();
+      },
+      onError: message => notify(message, true)
+    }));
 
     unsubscribers.push(
       listenCanteenSettings(settings => {
