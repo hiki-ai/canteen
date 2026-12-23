@@ -7,6 +7,9 @@ const SOUND_KEY = "bvc-notification-sound";
 const SESSION_SEEN_KEY = "bvc-notification-seen";
 let audioContext = null;
 let audioUnlocked = false;
+let audioStateListenerBound = false;
+let audioUnlockListenersBound = false;
+const fallbackAudioCache = new Map();
 
 const statusCopy = {
   Confirmed: ["Your Order Is Confirmed!", "The canteen has confirmed your order."],
@@ -62,36 +65,178 @@ function saveSeenIds(ids, key) {
   } catch (_) {}
 }
 
-function unlockAudio() {
-  const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
-  if (!AudioContextConstructor) return;
-  if (!audioContext) audioContext = new AudioContextConstructor();
-  audioContext.resume().then(() => { audioUnlocked = true; }).catch(() => {});
+function chimeFrequencies(role, status) {
+  if (role === "admin") return [660, 880];
+  return status === "Ready to Collect" ? [523.25, 783.99, 1046.5] : [587.33, 783.99];
 }
 
-document.addEventListener("pointerdown", unlockAudio, { once: true });
-document.addEventListener("keydown", unlockAudio, { once: true });
+function buildChimeWavUrl(frequencies) {
+  const sampleRate = 22050;
+  const noteStep = 0.14;
+  const noteDuration = 0.18;
+  const totalDuration = (frequencies.length - 1) * noteStep + noteDuration + 0.04;
+  const frameCount = Math.ceil(sampleRate * totalDuration);
+  const buffer = new ArrayBuffer(44 + frameCount * 2);
+  const view = new DataView(buffer);
+  const writeString = (offset, value) => {
+    for (let i = 0; i < value.length; i += 1) view.setUint8(offset + i, value.charCodeAt(i));
+  };
+  writeString(0, "RIFF");
+  view.setUint32(4, 36 + frameCount * 2, true);
+  writeString(8, "WAVE");
+  writeString(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeString(36, "data");
+  view.setUint32(40, frameCount * 2, true);
 
-function playSound(role, status) {
-  if (localStorage.getItem(SOUND_KEY) === "false" || !audioUnlocked || !audioContext) return;
-  const frequencies = role === "admin"
-    ? [660, 880]
-    : status === "Ready to Collect" ? [523, 784, 1046] : [587, 740];
-  const start = audioContext.currentTime;
+  for (let i = 0; i < frameCount; i += 1) {
+    const t = i / sampleRate;
+    let sample = 0;
+    frequencies.forEach((frequency, index) => {
+      const localTime = t - index * noteStep;
+      if (localTime < 0 || localTime > noteDuration) return;
+      const attack = Math.min(1, localTime / 0.015);
+      const release = Math.max(0, 1 - Math.max(0, localTime - 0.04) / (noteDuration - 0.04));
+      const phase = 2 * Math.PI * frequency * localTime;
+      const triangle = (2 / Math.PI) * Math.asin(Math.sin(phase));
+      sample += triangle * attack * release * 0.42;
+    });
+    const clamped = Math.max(-1, Math.min(1, sample));
+    view.setInt16(44 + i * 2, Math.round(clamped * 32767), true);
+  }
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]);
+  return `data:audio/wav;base64,${btoa(binary)}`;
+}
+
+function getFallbackAudio(role, status) {
+  const key = role === "admin" ? "admin" : status === "Ready to Collect" ? "ready" : "student";
+  if (!fallbackAudioCache.has(key)) {
+    const audio = new Audio(buildChimeWavUrl(chimeFrequencies(role, status)));
+    audio.preload = "auto";
+    audio.volume = 0.85;
+    fallbackAudioCache.set(key, audio);
+  }
+  return fallbackAudioCache.get(key);
+}
+
+function ensureAudioContext() {
+  const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextConstructor) return null;
+  if (!audioContext || audioContext.state === "closed") {
+    audioContext = new AudioContextConstructor();
+    audioStateListenerBound = false;
+  }
+  if (!audioStateListenerBound) {
+    audioStateListenerBound = true;
+    audioContext.addEventListener("statechange", () => {
+      audioUnlocked = audioContext?.state === "running";
+    });
+  }
+  return audioContext;
+}
+
+function playSilentBuffer(context) {
+  try {
+    const buffer = context.createBuffer(1, 1, context.sampleRate);
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(context.destination);
+    source.start(0);
+  } catch (_) {}
+}
+
+function unlockAudio() {
+  const context = ensureAudioContext();
+  if (!context) return;
+  if (context.state === "running") {
+    audioUnlocked = true;
+    return;
+  }
+  playSilentBuffer(context);
+  context.resume().then(() => {
+    audioUnlocked = context.state === "running";
+  }).catch(() => {
+    audioUnlocked = false;
+  });
+}
+
+function bindAudioUnlockListeners() {
+  if (audioUnlockListenersBound) return;
+  audioUnlockListenersBound = true;
+  // Use capture-phase listeners without { once: true } so touch devices (Mobile Chrome)
+  // can unlock via touchend/click/pointerup and re-unlock after tab backgrounding.
+  ["touchend", "click", "pointerup", "keydown"].forEach(eventName => {
+    document.addEventListener(eventName, unlockAudio, { capture: true, passive: true });
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && audioContext) {
+      audioUnlocked = audioContext.state === "running";
+    }
+  });
+}
+
+bindAudioUnlockListeners();
+
+function vibrateOnNotification() {
+  try {
+    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+      navigator.vibrate([120, 60, 120]);
+    }
+  } catch (_) {}
+}
+
+function playToneSequence(context, role, status) {
+  const frequencies = chimeFrequencies(role, status);
+  const start = context.currentTime + 0.02;
   frequencies.forEach((frequency, index) => {
-    const oscillator = audioContext.createOscillator();
-    const gain = audioContext.createGain();
-    const time = start + index * 0.13;
-    oscillator.type = "sine";
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    const time = start + index * 0.14;
+    oscillator.type = "triangle";
     oscillator.frequency.setValueAtTime(frequency, time);
     gain.gain.setValueAtTime(0.0001, time);
-    gain.gain.exponentialRampToValueAtTime(0.11, time + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.11);
+    gain.gain.exponentialRampToValueAtTime(0.28, time + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.18);
     oscillator.connect(gain);
-    gain.connect(audioContext.destination);
+    gain.connect(context.destination);
     oscillator.start(time);
-    oscillator.stop(time + 0.12);
+    oscillator.stop(time + 0.19);
   });
+}
+
+function playFallbackSound(role, status) {
+  try {
+    const audio = getFallbackAudio(role, status);
+    audio.currentTime = 0;
+    audio.play().catch(() => {});
+  } catch (_) {}
+}
+
+async function playSound(role, status) {
+  if (localStorage.getItem(SOUND_KEY) === "false") return;
+  vibrateOnNotification();
+  const context = ensureAudioContext();
+  if (context) {
+    try {
+      if (context.state === "suspended" || context.state === "interrupted") {
+        await context.resume();
+      }
+      if (context.state === "running") {
+        audioUnlocked = true;
+        playToneSequence(context, role, status);
+        return;
+      }
+    } catch (_) {}
+  }
+  playFallbackSound(role, status);
 }
 
 function createNotificationCard(notification, role, onRead, onView) {
@@ -152,13 +297,17 @@ export function startNotificationCenter({ userId, role, bell, onViewOrder, onErr
       <div><strong>Notifications</strong><small class="notification-summary">Loading your updates…</small></div>
       <label class="notification-sound-setting"><input class="notification-sound-toggle" type="checkbox"> Sound</label>
     </div>
-    <div class="notification-panel-actions"><button type="button" class="notification-mark-all">Mark all as read</button></div>
+    <div class="notification-panel-actions">
+      <button type="button" class="notification-mark-all">Mark all as read</button>
+      <button type="button" class="notification-clear-read" aria-label="Clear all read notifications" title="Clear all read notifications">Clear read</button>
+    </div>
     <div class="notification-list" aria-live="polite"></div>
     <button type="button" class="notification-load-more" hidden>Load older notifications</button>`;
 
   const list = panel.querySelector(".notification-list");
   const summary = panel.querySelector(".notification-summary");
   const markAll = panel.querySelector(".notification-mark-all");
+  const clearRead = panel.querySelector(".notification-clear-read");
   const loadMore = panel.querySelector(".notification-load-more");
   const soundToggle = panel.querySelector(".notification-sound-toggle");
   const seenIds = readSeenIds(`${SESSION_SEEN_KEY}-${role}-${userId}`);
@@ -167,6 +316,8 @@ export function startNotificationCenter({ userId, role, bell, onViewOrder, onErr
   let latestNotifications = [];
   let olderNotifications = [];
   let unreadNotifications = [];
+  let readNotifications = [];
+  let clearingRead = false;
   let latestCursor = null;
   let olderCursor = null;
   let hasMoreHistory = false;
@@ -179,6 +330,10 @@ export function startNotificationCenter({ userId, role, bell, onViewOrder, onErr
   soundToggle.checked = localStorage.getItem(SOUND_KEY) !== "false";
   soundToggle.addEventListener("change", () => {
     localStorage.setItem(SOUND_KEY, String(soundToggle.checked));
+    if (soundToggle.checked) {
+      unlockAudio();
+      playSound(role, role === "admin" ? "Order Placed" : "Ready to Collect");
+    }
   });
 
   const notificationCollection = role === "admin"
@@ -186,6 +341,7 @@ export function startNotificationCenter({ userId, role, bell, onViewOrder, onErr
     : collection(db, "users", userId, "notifications");
   const notificationQuery = query(notificationCollection, orderBy("createdAt", "desc"), limit(60));
   const unreadQuery = query(notificationCollection, where("isRead", "==", false));
+  const readQuery = query(notificationCollection, where("isRead", "==", true));
 
   function updateBadge(unreadCount) {
     let badge = bell.querySelector(".notification-badge");
@@ -259,7 +415,35 @@ export function startNotificationCenter({ userId, role, bell, onViewOrder, onErr
     } catch (error) {
       onError?.(`Could not mark notifications as read: ${error.message}`);
     } finally {
-      markAll.disabled = false;
+      markAll.disabled = unreadNotifications.length === 0;
+    }
+  }
+
+  async function clearReadNotifications() {
+    const read = readNotifications;
+    if (!read.length || clearingRead) return;
+    clearingRead = true;
+    clearRead.disabled = true;
+    clearRead.textContent = "Clearing…";
+    try {
+      const deletedIds = new Set();
+      for (let offset = 0; offset < read.length; offset += 450) {
+        const batch = writeBatch(db);
+        read.slice(offset, offset + 450).forEach(notification => {
+          deletedIds.add(notification.id);
+          batch.delete(doc(notificationCollection, notification.id));
+        });
+        await batch.commit();
+      }
+      olderNotifications = olderNotifications.filter(item => !deletedIds.has(item.id));
+      notifications = mergeHistory();
+    } catch (error) {
+      onError?.(`Could not clear read notifications: ${error.message}`);
+    } finally {
+      clearingRead = false;
+      clearRead.textContent = "Clear read";
+      clearRead.disabled = readNotifications.length === 0;
+      render();
     }
   }
 
@@ -313,6 +497,7 @@ export function startNotificationCenter({ userId, role, bell, onViewOrder, onErr
     if (!historyLoaded && !historyError) {
       summary.textContent = "Loading your updates…";
       markAll.disabled = true;
+      clearRead.disabled = true;
       loadMore.hidden = true;
       list.replaceChildren();
       const loading = document.createElement("div");
@@ -325,6 +510,7 @@ export function startNotificationCenter({ userId, role, bell, onViewOrder, onErr
     if (historyError) {
       summary.textContent = "Notifications could not be loaded.";
       markAll.disabled = true;
+      clearRead.disabled = true;
       loadMore.hidden = true;
       list.replaceChildren();
       const failed = document.createElement("div");
@@ -336,6 +522,7 @@ export function startNotificationCenter({ userId, role, bell, onViewOrder, onErr
     }
     summary.textContent = unreadCount ? `${unreadCount} unread update${unreadCount === 1 ? "" : "s"}` : "You're all caught up";
     markAll.disabled = unreadCount === 0;
+    clearRead.disabled = clearingRead || readNotifications.length === 0;
     loadMore.hidden = !hasMoreHistory;
     loadMore.disabled = loadingMore;
     if (loadingMore) loadMore.textContent = "Loading…";
@@ -389,6 +576,7 @@ export function startNotificationCenter({ userId, role, bell, onViewOrder, onErr
   }
 
   function togglePanel() {
+    unlockAudio();
     panel.hidden = !panel.hidden;
     bell.setAttribute("aria-expanded", String(!panel.hidden));
   }
@@ -411,6 +599,7 @@ export function startNotificationCenter({ userId, role, bell, onViewOrder, onErr
   bell.setAttribute("aria-expanded", "false");
   bell.addEventListener("click", togglePanel);
   markAll.addEventListener("click", markAllAsRead);
+  clearRead.addEventListener("click", clearReadNotifications);
   loadMore.addEventListener("click", loadOlderNotifications);
   document.addEventListener("click", closeOnOutsideClick);
   document.addEventListener("keydown", closeOnEscape);
@@ -428,13 +617,22 @@ export function startNotificationCenter({ userId, role, bell, onViewOrder, onErr
   }, error => {
     if (active) onError?.(`Could not load unread notification count: ${error.message}`);
   });
+  const unsubscribeRead = onSnapshot(readQuery, snapshot => {
+    if (!active) return;
+    readNotifications = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
+    render();
+  }, error => {
+    if (active) onError?.(`Could not load read notifications: ${error.message}`);
+  });
 
   return () => {
     active = false;
     unsubscribeHistory();
     unsubscribeUnread();
+    unsubscribeRead();
     bell.removeEventListener("click", togglePanel);
     markAll.removeEventListener("click", markAllAsRead);
+    clearRead.removeEventListener("click", clearReadNotifications);
     loadMore.removeEventListener("click", loadOlderNotifications);
     document.removeEventListener("click", closeOnOutsideClick);
     document.removeEventListener("keydown", closeOnEscape);

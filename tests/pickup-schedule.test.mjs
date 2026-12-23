@@ -1,58 +1,134 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildUpcomingPickupSlots } from "../js/pickup-schedule.mjs";
+import {
+  buildTodayPickupSlots,
+  filterTodayFixedSlots,
+  formatIstTime,
+  getIstDateKey,
+  getSlotAdminStatus,
+  getSlotStudentStatus,
+  isEatingTime,
+  summarizeDailySlots
+} from "../js/pickup-schedule.mjs";
 
-test("generates five-minute morning and ten-minute lunch windows before eating buffers", () => {
-  const now = new Date(2027, 0, 4, 9, 0);
-  const slots = buildUpcomingPickupSlots({ now, days: 1 });
-  const morning = slots.filter(slot => slot.breakName === "Morning break");
-  const lunch = slots.filter(slot => slot.breakName === "Lunch break");
+// 2026-12-23 09:00 AM IST = 2026-12-23T03:30:00Z
+const morningIst = new Date("2026-12-23T03:30:00Z");
 
+test("generates exactly 5 fixed daily pickup slots in Asia/Kolkata with eating buffers excluded", () => {
+  const slots = buildTodayPickupSlots({ now: morningIst });
+  assert.equal(slots.length, 5);
+
+  const morning = slots.filter(slot => slot.breakKey === "morning");
+  const lunch = slots.filter(slot => slot.breakKey === "lunch");
   assert.equal(morning.length, 2);
-  assert.equal(morning[0].startsAt.getHours(), 11);
-  assert.equal(morning[0].startsAt.getMinutes(), 30);
-  assert.equal(morning[0].endsAt.getHours(), 11);
-  assert.equal(morning[0].endsAt.getMinutes(), 35);
-  assert.equal(morning[1].endsAt.getMinutes(), 40);
   assert.equal(lunch.length, 3);
-  assert.equal(lunch[2].endsAt.getHours(), 13);
-  assert.equal(lunch[2].endsAt.getMinutes(), 15);
-  assert.ok(morning.every(slot => slot.endsAt.getTime() - slot.startsAt.getTime() === 5 * 60 * 1000));
-  assert.ok(lunch.every(slot => slot.endsAt.getTime() - slot.startsAt.getTime() === 10 * 60 * 1000));
+
+  assert.equal(formatIstTime(morning[0].startsAt), "11:30 AM");
+  assert.equal(formatIstTime(morning[0].endsAt), "11:35 AM");
+  assert.equal(formatIstTime(morning[1].startsAt), "11:35 AM");
+  assert.equal(formatIstTime(morning[1].endsAt), "11:40 AM");
+
+  assert.equal(formatIstTime(lunch[0].startsAt), "12:45 PM");
+  assert.equal(formatIstTime(lunch[0].endsAt), "12:55 PM");
+  assert.equal(formatIstTime(lunch[1].startsAt), "12:55 PM");
+  assert.equal(formatIstTime(lunch[1].endsAt), "1:05 PM");
+  assert.equal(formatIstTime(lunch[2].startsAt), "1:05 PM");
+  assert.equal(formatIstTime(lunch[2].endsAt), "1:15 PM");
+
+  // Deterministic date-based IDs
+  assert.equal(morning[0].id, "slot-20261223-morning-0690");
+  assert.equal(lunch[2].id, "slot-20261223-lunch-0785");
+  assert.ok(slots.every(slot => slot.capacity === 10 && slot.bookedOrders === 0));
+  assert.ok(slots.every(slot => !/Tue|Wed|Thu|Fri|Sat|Sun|Mon/i.test(slot.label)));
 });
 
-test("does not offer elapsed slots and preserves configured capacity", () => {
-  const slots = buildUpcomingPickupSlots({
-    now: new Date(2027, 0, 4, 11, 31),
-    days: 1,
-    capacity: 18
+test("preserves per-slot capacities and default capacity across date rollover", () => {
+  const nextDayIst = new Date("2026-12-24T03:30:00Z");
+  const slots = buildTodayPickupSlots({
+    now: nextDayIst,
+    defaultCapacity: 12,
+    slotCapacities: {
+      "morning-0690": 18,
+      "lunch-0765": 25
+    }
   });
-  const morning = slots.filter(slot => slot.breakName === "Morning break");
-  assert.equal(morning.length, 1);
-  assert.equal(morning[0].startsAt.getMinutes(), 35);
-  assert.equal(morning[0].capacity, 18);
-  assert.ok(slots.every(slot => slot.capacity === 18));
+  assert.equal(getIstDateKey(nextDayIst), "20261224");
+  assert.equal(slots[0].id, "slot-20261224-morning-0690");
+  assert.equal(slots[0].capacity, 18);
+  assert.equal(slots[1].capacity, 12);
+  assert.equal(slots[2].capacity, 25);
+  assert.ok(slots.every(slot => slot.bookedOrders === 0));
 });
 
-test("uses per-break durations even when old settings specify one global interval", () => {
-  const slots = buildUpcomingPickupSlots({
-    now: new Date(2027, 0, 4, 9, 0),
-    days: 1,
-    settings: { pickupSlotMinutes: 5 }
-  });
-  assert.ok(slots.filter(slot => slot.breakName === "Morning break")
-    .every(slot => slot.endsAt.getTime() - slot.startsAt.getTime() === 5 * 60 * 1000));
-  assert.ok(slots.filter(slot => slot.breakName === "Lunch break")
-    .every(slot => slot.endsAt.getTime() - slot.startsAt.getTime() === 10 * 60 * 1000));
+test("correctly detects morning and lunch eating buffers in IST", () => {
+  assert.equal(isEatingTime(new Date("2026-12-23T06:10:00Z")), true);  // 11:40 AM IST
+  assert.equal(isEatingTime(new Date("2026-12-23T06:14:00Z")), true);  // 11:44 AM IST
+  assert.equal(isEatingTime(new Date("2026-12-23T06:15:00Z")), false); // 11:45 AM IST
+  assert.equal(isEatingTime(new Date("2026-12-23T07:45:00Z")), true);  // 1:15 PM IST
+  assert.equal(isEatingTime(new Date("2026-12-23T07:59:00Z")), true);  // 1:29 PM IST
+  assert.equal(isEatingTime(new Date("2026-12-23T08:00:00Z")), false); // 1:30 PM IST
 });
 
-test("rejects break settings that leave no service time before eating", () => {
-  assert.throws(
-    () => buildUpcomingPickupSlots({
-      now: new Date(2027, 0, 4, 9, 0),
-      days: 1,
-      settings: { morningEatingMinutes: 15 }
-    }),
-    /morning break schedule is invalid/
+test("filters out old, future-date, archived, and duplicate demo slots", () => {
+  const todaySlots = buildTodayPickupSlots({ now: morningIst });
+  const yesterdaySlots = buildTodayPickupSlots({ now: new Date("2026-12-22T03:30:00Z") });
+  const tomorrowSlots = buildTodayPickupSlots({ now: new Date("2026-12-24T03:30:00Z") });
+  const demoSlot = {
+    id: "break-20261223-morning-0690",
+    breakName: "Demo next break",
+    startsAt: todaySlots[0].startsAt,
+    endsAt: todaySlots[0].endsAt,
+    capacity: 10,
+    bookedOrders: 0,
+    isAvailable: true
+  };
+
+  const filtered = filterTodayFixedSlots(
+    [...yesterdaySlots, ...todaySlots, ...tomorrowSlots, demoSlot],
+    morningIst
   );
+  assert.equal(filtered.length, 5);
+  assert.ok(filtered.every(slot => slot.dateKey === "20261223"));
+});
+
+test("computes admin/student statuses and summary stats accurately", () => {
+  const slots = buildTodayPickupSlots({ now: morningIst });
+  slots[0].bookedOrders = 10; // Full
+  slots[1].bookedOrders = 7;  // Almost full (70%)
+  slots[2].isAvailable = false; // Closed
+  // slots[3] & slots[4] Available
+
+  assert.equal(getSlotAdminStatus(slots[0], morningIst).key, "full");
+  assert.equal(getSlotAdminStatus(slots[1], morningIst).key, "almost-full");
+  assert.equal(getSlotAdminStatus(slots[2], morningIst).key, "closed");
+  assert.equal(getSlotAdminStatus(slots[3], morningIst).key, "available");
+
+  // Too soon for 150-minute prep at 9:00 AM -> 11:30 AM slot needs prep
+  const justBeforeLunch = new Date("2026-12-23T07:10:00Z"); // 12:40 PM IST
+  assert.equal(
+    getSlotStudentStatus(slots[3], { now: justBeforeLunch, prepMinutes: 20 }).key,
+    "too-soon"
+  );
+  assert.equal(
+    getSlotStudentStatus(slots[4], { now: justBeforeLunch, prepMinutes: 20 }).selectable,
+    true
+  );
+
+  const summary = summarizeDailySlots(slots, morningIst);
+  assert.deepEqual(summary, {
+    totalSlots: 5,
+    totalCapacity: 50,
+    totalBooked: 17,
+    totalRemaining: 33,
+    fullSlots: 1,
+    availableSlots: 3
+  });
+});
+
+test("marks slots expired after their end time in IST", () => {
+  const slots = buildTodayPickupSlots({ now: morningIst });
+  const afterMorning = new Date("2026-12-23T06:06:00Z"); // 11:36 AM IST
+  assert.equal(getSlotAdminStatus(slots[0], afterMorning).key, "expired");
+  assert.equal(getSlotStudentStatus(slots[0], { now: afterMorning, prepMinutes: 1 }).key, "expired");
+  assert.equal(getSlotStudentStatus(slots[1], { now: afterMorning, prepMinutes: 1 }).key, "expired"); // already started
 });

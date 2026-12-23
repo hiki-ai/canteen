@@ -12,6 +12,15 @@ import {
 import { demoMenuItems } from "./demo-menu.js";
 import { demoImage, escapeHtml, imageUrl, rupees, toast } from "./utils.js";
 import { startNotificationCenter } from "./notification-center.js";
+import {
+  FIXED_DAILY_BREAKS,
+  filterTodayFixedSlots,
+  formatSlotTimeRange,
+  getSlotStudentStatus,
+  isEatingTime,
+  slotBreakKey,
+  toDate
+} from "./pickup-schedule.mjs";
 
 let menuItems = demoMenuItems.map(item => ({
   ...item,
@@ -33,6 +42,7 @@ const GUEST_CART_KEY = "bvc-cart-guest";
 const GUEST_FAVORITES_KEY = "bvc-favorites-guest";
 const AUTH_REQUIRED_ROUTES = new Set(["checkout", "payment-success", "orders", "profile"]);
 let selectedMenuFilter = "All";
+let checkoutBreakKey = null;
 let checkoutSlotId = null;
 let checkoutPaymentMethod = "UPI";
 let currentUser = null;
@@ -190,47 +200,43 @@ function categoryImage(categoryName, fallback) {
 }
 
 function nextSlotSummary() {
-  const now = Date.now();
-  const upcoming = pickupSlots
-    .filter(slot => slot.isAvailable !== false && slot.bookedOrders < slot.capacity && (!slot.startsAt?.toMillis || slot.startsAt.toMillis() > now))
-    .sort((a, b) => (a.startsAt?.toMillis?.() || 0) - (b.startsAt?.toMillis?.() || 0));
-  const next = upcoming[0];
-  if (!next) {
+  const now = new Date();
+  const today = filterTodayFixedSlots(pickupSlots, now);
+  const upcoming = today
+    .map(slot => ({ slot, status: getSlotStudentStatus(slot, { now, prepMinutes: 1 }) }))
+    .filter(entry => entry.status.selectable);
+  const nextEntry = upcoming[0];
+  if (!nextEntry) {
+    const label = canteenSettings.isOpen === false
+      ? "Canteen closed"
+      : isEatingTime(now)
+        ? "Eating time now"
+        : "No slots left today";
     return {
-      label: "No open slots yet",
-      eta: canteenSettings.isOpen === false ? "Closed" : "Check back",
+      label,
+      eta: canteenSettings.isOpen === false ? "Closed" : "Done today",
       progress: 0
     };
   }
-  const minsAway = next.startsAt?.toMillis ? Math.max(1, Math.round((next.startsAt.toMillis() - now) / 60000)) : null;
+  const next = nextEntry.slot;
+  const startsMs = toDate(next.startsAt)?.getTime() || now.getTime();
+  const minsAway = Math.max(1, Math.round((startsMs - now.getTime()) / 60000));
   const ratio = next.capacity ? Math.min(100, Math.round(((next.bookedOrders || 0) / next.capacity) * 100)) : 0;
   return {
-    label: slotTimeLabel(next),
-    eta: minsAway !== null ? `${minsAway} min` : "Open",
+    label: formatSlotTimeRange(next),
+    eta: `${minsAway} min`,
     progress: Math.max(8, ratio)
   };
 }
 
-function formatClockTime(value) {
-  const date = value?.toDate?.() || (value instanceof Date ? value : null);
-  return date && !Number.isNaN(date.getTime())
-    ? new Intl.DateTimeFormat("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true }).format(date)
-    : "";
-}
-
 function slotTimeLabel(slot) {
-  const start = formatClockTime(slot.startsAt);
-  const end = formatClockTime(slot.endsAt);
-  if (start && end) return `${start} – ${end}`;
-  const times = String(slot.label || "").match(/\b\d{1,2}:\d{2}\s?(?:AM|PM)\b/gi) || [];
-  if (times.length >= 2) return `${times[times.length - 2]} – ${times[times.length - 1]}`;
-  return times[0] || "Time unavailable";
+  return formatSlotTimeRange(slot);
 }
 
 function pickupTimeOnly(label) {
   const times = String(label || "").match(/\b\d{1,2}:\d{2}\s?(?:AM|PM)\b/gi) || [];
-  if (times.length >= 2) return `${times[times.length - 2]} – ${times[times.length - 1]}`;
-  return times[0] || "Time unavailable";
+  if (times.length >= 2) return `${times[times.length - 2].toUpperCase()} – ${times[times.length - 1].toUpperCase()}`;
+  return times[0]?.toUpperCase() || "Time unavailable";
 }
 
 function foodCard(item) {
@@ -353,26 +359,107 @@ function renderCheckout() {
     renderCart();
     return;
   }
+  const now = new Date();
   const subtotal = cart.reduce((n, i) => n + i.price * i.qty, 0);
   const prepMinutes = Math.max(...cart.map(item => Number(item.time) || 1));
-  const earliestPickup = Date.now() + prepMinutes * 60 * 1000;
   const isOpen = canteenSettings.isOpen !== false;
-  const availableSlots = pickupSlots
-    .filter(slot => slot.isAvailable !== false && slot.bookedOrders < slot.capacity && (!slot.startsAt?.toMillis || slot.startsAt.toMillis() >= earliestPickup))
-    .sort((a, b) => (a.startsAt?.toMillis?.() || 0) - (b.startsAt?.toMillis?.() || 0));
+  const todaySlots = filterTodayFixedSlots(pickupSlots, now);
+  const evaluated = todaySlots.map(slot => ({
+    slot,
+    breakKey: slotBreakKey(slot),
+    status: getSlotStudentStatus(slot, { now, prepMinutes })
+  }));
+  const feasibleAll = evaluated.filter(entry => entry.status.selectable);
+  const recommended = feasibleAll[0] || null;
+  const eatingNow = isEatingTime(now);
 
-  const validSelected = availableSlots.find(slot => slot.id === checkoutSlotId);
-  const selectedSlot = validSelected || availableSlots[0] || null;
+  // Pick a default break on first entry or if unset: recommended slot's break, else morning/lunch.
+  if (checkoutBreakKey !== "morning" && checkoutBreakKey !== "lunch") {
+    checkoutBreakKey = recommended?.breakKey || "morning";
+  }
+
+  const breakSlots = evaluated.filter(entry => entry.breakKey === checkoutBreakKey);
+  const feasibleInBreak = breakSlots.filter(entry => entry.status.selectable);
+  const currentSlotValid = feasibleInBreak.find(entry => entry.slot.id === checkoutSlotId);
+  const selectedEntry = currentSlotValid || feasibleInBreak[0] || null;
+  const selectedSlot = selectedEntry?.slot || null;
   checkoutSlotId = selectedSlot?.id || null;
 
-  document.getElementById("mainContent").innerHTML = `<div class="checkout-page"><div class="checkout-heading"><span class="checkout-kicker">Secure checkout preview</span><h1 class="page-title">Almost yours.</h1><p>Choose your pickup and payment method.</p></div>${isOpen ? "" : `<div class="empty-state" style="padding:20px 0 10px"><h2>Canteen is currently closed</h2><p>New orders are paused until an administrator re-opens the canteen.</p></div>`}<div class="checkout-layout"><div><section class="slot-panel"><div class="checkout-section-heading"><span class="checkout-section-icon"><i data-lucide="clock-3"></i></span><div><h3>Pickup time</h3><p>Choose a live slot that fits your preparation time.</p></div></div>${availableSlots.length ? `<div class="slot-grid">${availableSlots.map(slot => { const booked = slot.bookedOrders || 0, capacity = slot.capacity || 0; const isSelected = slot.id === checkoutSlotId; return `<button class="slot-option ${isSelected ? "selected" : ""}" data-slot="${escapeHtml(slot.id)}"><strong>${escapeHtml(slotTimeLabel(slot))}</strong><small>${Math.max(0, capacity - booked)} places left</small><div class="slot-bar"><span style="width:${capacity ? Math.min(100, (booked / capacity) * 100) : 100}%;background:${booked >= capacity * 0.9 ? "#f97316" : "#22c55e"}"></span></div></button>`; }).join("")}</div>` : `<div class="empty-state"><h2>No feasible pickup slots</h2><p>Slots may be full, expired, or too soon for this order. Ask the administrator to open later slots.</p></div>`}</section><section class="payment-panel" id="paymentPanel" style="margin-top:12px"><div class="checkout-section-heading"><span class="checkout-section-icon"><i data-lucide="credit-card"></i></span><div><h3>Payment method</h3><p>Preview checkout only. No real payment is processed.</p></div></div><div class="payment-method-grid">${[["UPI", "qr-code", "UPI QR"], ["Card", "credit-card", "Credit or debit card"]].map(([val, icon, label]) => `<button class="payment-option ${checkoutPaymentMethod === val ? "selected" : ""}" data-payment="${escapeHtml(val)}"><i data-lucide="${icon}"></i><strong>${escapeHtml(label)}</strong><span></span></button>`).join("")}</div><div class="payment-preview" id="paymentPreview"></div></section></div><aside class="summary-card checkout-summary"><span class="summary-label">Order total</span><strong class="checkout-total">${rupees(subtotal)}</strong><div class="summary-row"><span>Items</span><strong>${cart.reduce((n, i) => n + i.qty, 0)}</strong></div><div class="summary-row"><span>Pickup</span><strong>${selectedSlot ? escapeHtml(slotTimeLabel(selectedSlot)) : "Unavailable"}</strong></div><button class="checkout-btn" id="placeOrder" ${selectedSlot && isOpen ? "" : "disabled"}>${!isOpen ? "Canteen closed" : selectedSlot ? `Confirm order · ${rupees(subtotal)}` : "No available pickup slot"}</button><small class="payment-disclaimer">This prototype does not connect to UPI or a card processor.</small></aside></div></div>`;
+  const currentBreakMeta = FIXED_DAILY_BREAKS.find(brk => brk.key === checkoutBreakKey) || FIXED_DAILY_BREAKS[0];
+
+  const breakSummaryBadge = brkKey => {
+    const entries = evaluated.filter(entry => entry.breakKey === brkKey);
+    if (!entries.length) return { text: "Unavailable", tone: "grey" };
+    const openCount = entries.filter(entry => entry.status.selectable).length;
+    if (openCount > 0) return { text: `${openCount} open`, tone: "green" };
+    if (entries.every(entry => entry.status.key === "full")) return { text: "Full", tone: "red" };
+    if (entries.every(entry => entry.status.key === "closed")) return { text: "Closed", tone: "grey" };
+    if (entries.every(entry => entry.status.key === "expired")) return { text: "Ended", tone: "grey" };
+    return { text: "Unavailable", tone: "grey" };
+  };
+
+  const breakCardsMarkup = FIXED_DAILY_BREAKS.map(brk => {
+    const badge = breakSummaryBadge(brk.key);
+    const active = checkoutBreakKey === brk.key;
+    return `<button type="button" class="break-choice-card ${active ? "selected" : ""}" data-break-choice="${escapeHtml(brk.key)}" aria-pressed="${active}">
+      <div class="break-choice-top">
+        <strong>${escapeHtml(brk.name)}</strong>
+        <span class="slot-status-pill tone-${badge.tone}">${escapeHtml(badge.text)}</span>
+      </div>
+      <span class="break-choice-time">${escapeHtml(brk.windowLabel)}</span>
+      <small>Eating time: ${escapeHtml(brk.eatingLabel)}</small>
+    </button>`;
+  }).join("");
+
+  const slotCardsMarkup = breakSlots.length
+    ? breakSlots.map(({ slot, status }) => {
+        const isSelected = slot.id === checkoutSlotId;
+        const isRecommended = recommended?.slot.id === slot.id;
+        const pct = status.capacity ? Math.min(100, Math.round((status.booked / status.capacity) * 100)) : 0;
+        const barColor = {
+          green: "#16a34a",
+          orange: "#f97316",
+          red: "#dc2626",
+          grey: "#9ca3af"
+        }[status.tone];
+        return `<button type="button" class="slot-option tone-${status.tone} ${isSelected ? "selected" : ""}" data-slot="${escapeHtml(slot.id)}" ${status.selectable ? "" : "disabled"}>
+          <div class="slot-option-head">
+            <strong>${escapeHtml(slotTimeLabel(slot))}</strong>
+            ${isRecommended ? `<span class="slot-rec-badge">Recommended</span>` : ""}
+          </div>
+          <small class="slot-option-status tone-${status.tone}">${escapeHtml(status.label)}</small>
+          <div class="slot-bar"><span style="width:${pct}%;background:${barColor}"></span></div>
+        </button>`;
+      }).join("")
+    : `<div class="empty-state" style="padding:18px 8px"><h3>No ${escapeHtml(currentBreakMeta.name.toLowerCase())} slots</h3><p>Today's fixed pickup slots are not available right now.</p></div>`;
+
+  const allClosedBanner = !todaySlots.length
+    ? `<div class="slot-alert-banner"><strong>Today’s pickup slots are not open yet.</strong><span>Please check back shortly or contact the canteen.</span></div>`
+    : !feasibleAll.length
+      ? `<div class="slot-alert-banner"><strong>${eatingNow ? "It’s currently eating time." : "All pickup slots for today are full or closed."}</strong><span>No pickup bookings can be accepted right now.</span></div>`
+      : recommended && recommended.breakKey !== checkoutBreakKey
+        ? `<div class="slot-tip-banner"><span>Next recommended slot is in <strong>${escapeHtml(recommended.slot.breakName)}</strong> (${escapeHtml(slotTimeLabel(recommended.slot))}).</span><button type="button" class="text-button" data-break-choice="${escapeHtml(recommended.breakKey)}">Switch</button></div>`
+        : "";
+
+  document.getElementById("mainContent").innerHTML = `<div class="checkout-page"><div class="checkout-heading"><span class="checkout-kicker">Secure checkout preview</span><h1 class="page-title">Almost yours.</h1><p>Select your break first, then choose an available pickup time (prep time: ${prepMinutes} min).</p></div>${isOpen ? "" : `<div class="empty-state" style="padding:20px 0 10px"><h2>Canteen is currently closed</h2><p>New orders are paused until an administrator re-opens the canteen.</p></div>`}<div class="checkout-layout"><div><section class="slot-panel"><div class="checkout-section-heading"><span class="checkout-section-icon"><i data-lucide="clock-3"></i></span><div><h3>1. Choose break</h3><p>Today’s fixed daily breaks · Asia/Kolkata (IST)</p></div></div><div class="break-choice-grid">${breakCardsMarkup}</div>${allClosedBanner}<div class="slot-step-divider"><h3>2. Choose ${escapeHtml(currentBreakMeta.name)} slot</h3><small>Eating time ${escapeHtml(currentBreakMeta.eatingLabel)} is reserved for eating.</small></div><div class="slot-grid">${slotCardsMarkup}</div></section><section class="payment-panel" id="paymentPanel" style="margin-top:12px"><div class="checkout-section-heading"><span class="checkout-section-icon"><i data-lucide="credit-card"></i></span><div><h3>Payment method</h3><p>Preview checkout only. No real payment is processed.</p></div></div><div class="payment-method-grid">${[["UPI", "qr-code", "UPI QR"], ["Card", "credit-card", "Credit or debit card"]].map(([val, icon, label]) => `<button class="payment-option ${checkoutPaymentMethod === val ? "selected" : ""}" data-payment="${escapeHtml(val)}"><i data-lucide="${icon}"></i><strong>${escapeHtml(label)}</strong><span></span></button>`).join("")}</div><div class="payment-preview" id="paymentPreview"></div></section></div><aside class="summary-card checkout-summary"><span class="summary-label">Order total</span><strong class="checkout-total">${rupees(subtotal)}</strong><div class="summary-row"><span>Items</span><strong>${cart.reduce((n, i) => n + i.qty, 0)}</strong></div><div class="summary-row"><span>Break</span><strong>${selectedSlot ? escapeHtml(selectedSlot.breakName || currentBreakMeta.name) : "—"}</strong></div><div class="summary-row"><span>Pickup</span><strong id="summaryPickupLabel">${selectedSlot ? escapeHtml(slotTimeLabel(selectedSlot)) : "Unavailable"}</strong></div><button class="checkout-btn" id="placeOrder" ${selectedSlot && isOpen ? "" : "disabled"}>${!isOpen ? "Canteen closed" : selectedSlot ? `Confirm order · ${rupees(subtotal)}` : feasibleAll.length ? "Select an available break" : "All slots full or closed"}</button><small class="payment-disclaimer">This prototype does not connect to UPI or a card processor.</small></aside></div></div>`;
   bindDynamic();
   if (window.lucide) lucide.createIcons();
 
-  document.querySelectorAll(".slot-option").forEach(b => b.onclick = () => {
+  document.querySelectorAll("[data-break-choice]").forEach(btn => btn.onclick = () => {
+    const nextBreak = btn.dataset.breakChoice;
+    if (nextBreak !== "morning" && nextBreak !== "lunch") return;
+    checkoutBreakKey = nextBreak;
+    checkoutSlotId = null;
+    renderCheckout();
+  });
+
+  document.querySelectorAll(".slot-option:not(:disabled)").forEach(b => b.onclick = () => {
     document.querySelectorAll(".slot-option").forEach(x => x.classList.remove("selected"));
     b.classList.add("selected");
     checkoutSlotId = b.dataset.slot;
+    const picked = evaluated.find(entry => entry.slot.id === checkoutSlotId)?.slot;
+    const pickupNode = document.getElementById("summaryPickupLabel");
+    if (pickupNode && picked) pickupNode.textContent = slotTimeLabel(picked);
   });
   document.querySelectorAll(".payment-option").forEach(b => b.onclick = () => {
     document.querySelectorAll(".payment-option").forEach(x => x.classList.remove("selected"));
@@ -398,6 +485,7 @@ function renderCheckout() {
       order.token = order.id;
       cart.length = 0;
       checkoutSlotId = null;
+      checkoutBreakKey = null;
       saveCart();
       sessionStorage.setItem("bvc-last-order", JSON.stringify(order));
       navigate("payment-success");
@@ -539,6 +627,13 @@ function renderOrders() {
   });
 }
 
+function syncAdminSwitch() {
+  const link = document.getElementById("adminSwitchLink");
+  if (!link) return;
+  link.hidden = profileData.role !== "admin";
+  if (!link.hidden && window.lucide) lucide.createIcons();
+}
+
 function renderProfile() {
   const name = profileData.fullName || currentUser.displayName || "Customer";
   const initials = name.split(/\s+/).filter(Boolean).map(part => part[0]).slice(0, 2).join("").toUpperCase() || "ST";
@@ -546,7 +641,10 @@ function renderProfile() {
   const meta = profileData.accountType === "customer"
     ? "Customer"
     : [profileData.department || "Student", profileData.year, profileData.rollNumber].filter(Boolean).join(" · ");
-  document.getElementById("mainContent").innerHTML = `<div class="profile-page"><h1 class="page-title">Profile</h1><div class="order-card profile-summary"><div class="profile-avatar">${escapeHtml(initials)}</div><div><h2>${escapeHtml(name)}</h2><p>${escapeHtml(meta)}</p><span>${escapeHtml(currentUser.email || "")}</span></div></div><div class="food-grid profile-stats"><div class="order-card"><strong>${userOrders.length}</strong><p>Total orders</p></div><div class="order-card"><strong>${activeOrders}</strong><p>Active orders</p></div><div class="order-card"><strong>${Array.isArray(profileData.favorites) ? profileData.favorites.length : 0}</strong><p>Favorites</p></div></div><button class="secondary-btn" id="logoutButton"><i data-lucide="log-out"></i> Sign out</button></div>`;
+  const adminAction = profileData.role === "admin"
+    ? `<a class="primary-btn profile-admin-switch" href="admin/index.html"><i data-lucide="layout-dashboard"></i> Switch to Admin Dashboard</a>`
+    : "";
+  document.getElementById("mainContent").innerHTML = `<div class="profile-page"><h1 class="page-title">Profile</h1><div class="order-card profile-summary"><div class="profile-avatar">${escapeHtml(initials)}</div><div><h2>${escapeHtml(name)}</h2><p>${escapeHtml(meta)}</p><span>${escapeHtml(currentUser.email || "")}</span></div></div><div class="food-grid profile-stats"><div class="order-card"><strong>${userOrders.length}</strong><p>Total orders</p></div><div class="order-card"><strong>${activeOrders}</strong><p>Active orders</p></div><div class="order-card"><strong>${Array.isArray(profileData.favorites) ? profileData.favorites.length : 0}</strong><p>Favorites</p></div></div><div class="profile-actions">${adminAction}<button class="secondary-btn" id="logoutButton"><i data-lucide="log-out"></i> Sign out</button></div></div>`;
   document.getElementById("logoutButton").onclick = async () => {
     navigate("home");
     clearListeners();
@@ -668,6 +766,7 @@ onAuthStateChanged(auth, async user => {
   userOrders = [];
   feedbackByOrder = new Map();
   profileData = {};
+  syncAdminSwitch();
   if (!user) {
     cart = readSavedCart(GUEST_CART_KEY);
     favoriteIds = new Set(readFavoriteIds());
@@ -696,6 +795,7 @@ onAuthStateChanged(auth, async user => {
     toast(`Could not load your account profile: ${error.message}`, "error");
   }
   if (currentAuthUser !== user) return;
+  syncAdminSwitch();
   const guestFavorites = readFavoriteIds();
   favoriteIds = new Set([
     ...(Array.isArray(profileData.favorites) ? profileData.favorites : []),
@@ -755,6 +855,8 @@ onAuthStateChanged(auth, async user => {
 }, error => {
   currentUser = null;
   currentAuthUser = null;
+  profileData = {};
+  syncAdminSwitch();
   cart = readSavedCart(GUEST_CART_KEY);
   favoriteIds = new Set(readFavoriteIds());
   updateCartCount();

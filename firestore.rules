@@ -167,7 +167,7 @@ service cloud.firestore {
             .hasOnly(['isRead', 'readAt'])
           && request.resource.data.isRead == true
           && request.resource.data.readAt is timestamp;
-        allow delete: if false;
+        allow delete: if ownsUser(userId) && resource.data.isRead == true;
       }
     }
 
@@ -228,6 +228,7 @@ service cloud.firestore {
             && resource.data.bookedOrders >= 0
             && resource.data.bookedOrders < resource.data.capacity
               && resource.data.isAvailable != false
+              && resource.data.archived != true
             && request.resource.data.bookedOrders <= resource.data.capacity
             && !exists(/databases/$(database)/documents/orders/$(request.resource.data.lastOrderId))
             && orderAfter(request.resource.data.lastOrderId).userId == request.auth.uid
@@ -325,6 +326,8 @@ service cloud.firestore {
         )
         && getAfter(/databases/$(database)/documents/pickupSlots/$(request.resource.data.pickupSlotId))
           .data.startsAt is timestamp
+        && getAfter(/databases/$(database)/documents/pickupSlots/$(request.resource.data.pickupSlotId))
+          .data.archived != true
         && getAfter(/databases/$(database)/documents/pickupSlots/$(request.resource.data.pickupSlotId))
           .data.startsAt > request.time
             + duration.value(request.resource.data.prepMinutes, 'm')
@@ -443,7 +446,7 @@ service cloud.firestore {
           .hasOnly(['isRead', 'readAt'])
         && request.resource.data.isRead == true
         && request.resource.data.readAt is timestamp;
-      allow delete: if false;
+      allow delete: if isAdmin() && resource.data.isRead == true;
     }
 
     match /favorites/{favoriteId} {
@@ -474,6 +477,10 @@ service cloud.firestore {
         signedIn() && resource.data.userId == request.auth.uid
       );
       allow update, delete: if false;
+    }
+
+    match /slotArchives/{archiveId} {
+      allow read, create, update, delete: if isAdmin();
     }
 
     match /breakSchedules/{scheduleId} {

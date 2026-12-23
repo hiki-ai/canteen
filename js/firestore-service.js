@@ -2,6 +2,7 @@ import {
   collection, doc, onSnapshot, query, runTransaction, serverTimestamp, setDoc, where, writeBatch
 } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
 import { db } from "./firebase.js";
+import { getIstDateKey } from "./pickup-schedule.mjs";
 
 export function listenMenu(onData, onError) {
   return onSnapshot(collection(db, "menuItems"), snapshot => {
@@ -151,10 +152,14 @@ export async function placeFirestoreOrder({ userId, customerName, customerPhone 
     if (!slotSnapshot.exists()) throw new Error("That pickup slot is no longer available. Refresh checkout and choose another slot.");
 
     const slot = slotSnapshot.data();
+    const todayKey = getIstDateKey(new Date());
+    if (slot.archived === true || (slot.dateKey && slot.dateKey !== todayKey)) {
+      throw new Error("That pickup slot is not active for today. Refresh checkout and choose one of today's slots.");
+    }
     if (typeof slot.label !== "string" || !Number.isInteger(slot.capacity) || slot.capacity < 1
       || !Number.isInteger(slot.bookedOrders) || slot.bookedOrders < 0
       || slot.isAvailable === false || slot.bookedOrders >= slot.capacity) {
-      throw new Error("That pickup slot is full or disabled. Please choose another slot.");
+      throw new Error("That pickup slot is full or closed. Please choose another slot.");
     }
 
     if (!["UPI", "Card"].includes(paymentMethod)) {
