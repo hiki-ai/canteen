@@ -187,3 +187,37 @@ body.dark{--bg:#111813;--surface:#18211b;--text:#edf5ef;--muted:#a8b4ac;--border
 .admin-brand span.brand-mark-logo{width:40px;height:40px;flex:0 0 40px;border-radius:12px}
 .app-loader-logo{background:#fffdf6!important;padding:0!important;overflow:visible!important}
 .app-loader-logo img{width:100%;height:100%;object-fit:cover;display:block;border-radius:20px}
+
+/* Student live pickup slots panel & order time-updated badges */
+.student-slots-panel{margin:20px 0;padding:18px;background:#fff;border:1px solid var(--border);border-radius:18px;display:grid;gap:14px}
+.student-slots-panel.is-compact{margin:0}
+.student-slots-head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:10px}
+.student-slots-head h3{margin:0;font-size:18px}
+.student-slots-head small{color:var(--muted);font-size:11px}
+.student-slots-empty{margin:0;color:var(--muted);font-size:13px}
+.student-slots-groups{display:grid;gap:14px}
+.student-slots-group{display:grid;gap:8px}
+.student-slots-group-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px;padding-bottom:6px;border-bottom:1px solid var(--border)}
+.student-slots-group-head strong{font-size:14px}
+.student-slots-group-head small{color:var(--muted);font-size:11px}
+.student-slots-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.student-slot-card{border:1px solid var(--border);border-radius:13px;padding:12px;background:#f8faf8;display:grid;gap:8px}
+.student-slot-card.tone-green{border-left:4px solid #16a34a}
+.student-slot-card.tone-orange{border-left:4px solid #f97316}
+.student-slot-card.tone-red{border-left:4px solid #dc2626}
+.student-slot-card.tone-grey{border-left:4px solid #9ca3af;opacity:.78}
+.student-slot-card-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.student-slot-card-head strong{font-size:13px}
+.student-slot-meta{display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--muted)}
+.student-slot-meta strong{color:var(--text)}
+.order-slot-live-line{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.slot-updated-pill{display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;background:#fff8eb;border:1px solid #fde68a;color:#92400e;font-size:10px;font-weight:800;white-space:nowrap}
+.slot-updated-note{display:block;color:var(--muted);font-size:11px;margin-top:2px}
+.recent-order-slot{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px;font-size:12px;color:var(--muted)}
+.recent-order-slot>span{display:inline-flex;align-items:center;gap:5px}
+.recent-order-slot svg{width:14px;height:14px}
+.dark .student-slots-panel{background:#18211b}
+.dark .student-slot-card{background:#1f2a22}
+.dark .slot-updated-pill{background:#3b2b10;border-color:#6b4e16;color:#fde68a}
+@media(max-width:900px){.student-slots-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.student-slots-panel{padding:14px}.student-slots-grid{grid-template-columns:1fr}}

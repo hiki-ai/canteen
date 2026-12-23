@@ -19,6 +19,7 @@ import {
   formatBreakWindowLabel,
   formatIstTime,
   formatSlotTimeRange,
+  getSlotAdminStatus,
   getSlotStudentStatus,
   isEatingTime,
   slotBreakKey,
@@ -256,6 +257,88 @@ function pickupTimeOnly(label) {
   return times[0]?.toUpperCase() || "Time unavailable";
 }
 
+function resolveStudentOrderSlot(order) {
+  const liveSlot = order?.pickupSlotId
+    ? pickupSlots.find(item => item.id === order.pickupSlotId) || null
+    : null;
+  const originalLabel = order?.pickupSlot ? pickupTimeOnly(order.pickupSlot) : "";
+  const liveLabel = liveSlot ? formatSlotTimeRange(liveSlot) : "";
+  const normalizeRange = value => String(value || "").replace(/\s+/g, " ").trim().toUpperCase();
+  const isTimeUpdated = Boolean(
+    liveLabel
+    && originalLabel
+    && normalizeRange(liveLabel) !== normalizeRange(originalLabel)
+  );
+  return {
+    liveSlot,
+    timeLabel: liveLabel || originalLabel || "Time unavailable",
+    originalLabel,
+    breakName: liveSlot?.breakName || order?.breakName || "",
+    isTimeUpdated
+  };
+}
+
+function buildStudentTodaySlotsMarkup({ heading = "Today’s Pickup Slots", compact = false } = {}) {
+  const now = new Date();
+  const today = filterTodayFixedSlots(pickupSlots, now);
+  if (!today.length) {
+    return `<section class="student-slots-panel ${compact ? "is-compact" : ""}" aria-label="${escapeHtml(heading)}">
+      <div class="student-slots-head">
+        <div>
+          <h3>${escapeHtml(heading)}</h3>
+          <small>Live pickup schedule · Asia/Kolkata (IST)</small>
+        </div>
+      </div>
+      <p class="student-slots-empty">Today’s pickup slots are not open yet. Check back shortly.</p>
+    </section>`;
+  }
+
+  const groupsMarkup = FIXED_DAILY_BREAKS.map(brk => {
+    const breakSlots = today.filter(slot => slotBreakKey(slot) === brk.key);
+    if (!breakSlots.length) return "";
+    const windowLabel = formatBreakWindowLabel(breakSlots, brk.windowLabel);
+    const cards = breakSlots.map(slot => {
+      const status = getSlotAdminStatus(slot, now);
+      const pct = status.capacity > 0 ? Math.min(100, Math.round((status.booked / status.capacity) * 100)) : 0;
+      const barColor = {
+        green: "#16a34a",
+        orange: "#f97316",
+        red: "#dc2626",
+        grey: "#9ca3af"
+      }[status.tone];
+      return `<article class="student-slot-card tone-${status.tone}">
+        <div class="student-slot-card-head">
+          <strong>${escapeHtml(formatSlotTimeRange(slot))}</strong>
+          <span class="slot-status-pill tone-${status.tone}">${escapeHtml(status.label)}</span>
+        </div>
+        <div class="student-slot-meta">
+          <span>${status.booked} / ${status.capacity} booked</span>
+          <strong>${status.remaining} left</strong>
+        </div>
+        <div class="slot-bar"><span style="width:${pct}%;background:${barColor}"></span></div>
+      </article>`;
+    }).join("");
+    return `<div class="student-slots-group">
+      <div class="student-slots-group-head">
+        <strong>${escapeHtml(brk.name)}</strong>
+        <small>${escapeHtml(windowLabel)} · Eating: ${escapeHtml(brk.eatingLabel)}</small>
+      </div>
+      <div class="student-slots-grid">${cards}</div>
+    </div>`;
+  }).join("");
+
+  return `<section class="student-slots-panel ${compact ? "is-compact" : ""}" aria-label="${escapeHtml(heading)}">
+    <div class="student-slots-head">
+      <div>
+        <h3>${escapeHtml(heading)}</h3>
+        <small>Synced live with canteen slot management · Asia/Kolkata (IST)</small>
+      </div>
+      <button type="button" class="text-button" data-route="menu">Order food <i data-lucide="arrow-right"></i></button>
+    </div>
+    <div class="student-slots-groups">${groupsMarkup}</div>
+  </section>`;
+}
+
 function foodCard(item) {
   const fav = isFavorite(item.id);
   const canOrder = item.available && canteenSettings.isOpen !== false;
@@ -320,6 +403,7 @@ function renderHome() {
       <div class="live-card"><div class="live-card-head"><h3>Next pickup slot</h3><span class="open-pill ${isOpen ? "" : "closed"}">${isOpen ? "Canteen open" : "Canteen closed"}</span></div><div class="countdown-row"><span>Starts in</span><strong>${escapeHtml(slotInfo.eta)}</strong></div><div class="progress-track"><span style="width:${slotInfo.progress}%"></span></div><div class="countdown-row"><span>Next slot</span><strong>${escapeHtml(slotInfo.label)}</strong></div></div>
     </section>
     ${rushWidgetMarkup}
+    <section class="section">${buildStudentTodaySlotsMarkup({ heading: "Today’s Pickup Slots", compact: true })}</section>
     <section class="section"><div class="section-head"><div><h2>What are you craving?</h2><p>Choose a category</p></div></div><div class="category-grid">${cats.map(([name, src]) => `<button class="category-card" data-category="${escapeHtml(name)}"><img src="${escapeHtml(src)}" alt="${escapeHtml(name)}" loading="lazy" onerror="this.onerror=null;this.src='${demoImage}'"><strong>${escapeHtml(name)}</strong></button>`).join("")}</div></section>
     <section class="section"><div class="section-head"><div><h2>Popular right now</h2><p>Campus favourites, freshly prepared</p></div><button class="text-button" data-route="menu">View menu <i data-lucide="arrow-right"></i></button></div><div class="food-grid">${popular.map(foodCard).join("")}</div></section>
   `;
@@ -940,20 +1024,26 @@ function renderOrders() {
     return `<form class="feedback-form" data-feedback-form="${escapeHtml(order.id)}"><strong>How was your order?</strong><div class="feedback-stars" role="radiogroup" aria-label="Rate your order">${[1, 2, 3, 4, 5].map(rating => `<label><input type="radio" name="rating" value="${rating}" required><span aria-label="${rating} stars">★</span></label>`).join("")}</div><label class="feedback-comment"><span>Anything we can improve? (optional)</span><textarea name="comment" rows="2" maxlength="500" placeholder="Share a quick note"></textarea></label><button class="feedback-submit" type="submit">Send feedback</button></form>`;
   };
   const orderActions = order => `<div class="order-head-actions"><span class="status-pill">${escapeHtml(order.status)}</span><div class="order-menu-wrap"><button class="order-menu-trigger" type="button" aria-label="More actions for order ${escapeHtml(token(order))}" aria-expanded="false"><i data-lucide="ellipsis-vertical"></i></button><div class="order-menu" hidden><button type="button" data-order-details="${escapeHtml(order.id)}">Order details</button></div></div></div>`;
-  const activeMarkup = activeOrders.map(order => `<article class="order-card active-order-card"><div class="order-head"><div><span class="order-kicker">ORDER IN PROGRESS</span><div class="token">#${escapeHtml(token(order))}</div></div>${orderActions(order)}</div><div class="track-order-summary"><div class="track-pickup-icon"><i data-lucide="package-check"></i></div><div><span>Pickup window</span><strong>${escapeHtml(pickupTimeOnly(order.pickupSlot))}</strong></div><div class="track-order-items">${Object.values(order.items || {}).map(item => `${escapeHtml(item.name)} × ${item.quantity}`).join(" · ")}</div></div><div class="track-status-copy"><strong>${escapeHtml(order.status)}</strong><span>${order.status === "Ready to Collect" ? "Your order is ready. Head to the pickup counter." : "We’ll update your order here as it moves through the kitchen."}</span></div><div class="stepper">${steps.map((step, index) => `<div class="step ${index <= statusIndex(order.status) ? "done" : ""} ${index === statusIndex(order.status) ? "current" : ""}"><span class="step-dot">${index < statusIndex(order.status) ? "✓" : index + 1}</span><span>${step === "Order Placed" ? "Placed" : step === "Ready to Collect" ? "Ready" : step}</span></div>`).join("")}</div>${["Order Placed", "Confirmed"].includes(order.status) ? `<button class="text-button cancel-order" data-order-id="${escapeHtml(order.id)}">Cancel order</button>` : ""}</article>`).join("");
+  const activeMarkup = activeOrders.map(order => {
+    const slotInfo = resolveStudentOrderSlot(order);
+    return `<article class="order-card active-order-card"><div class="order-head"><div><span class="order-kicker">ORDER IN PROGRESS</span><div class="token">#${escapeHtml(token(order))}</div></div>${orderActions(order)}</div><div class="track-order-summary"><div class="track-pickup-icon"><i data-lucide="package-check"></i></div><div><span>Pickup window${slotInfo.breakName ? ` · ${escapeHtml(slotInfo.breakName)}` : ""}</span><strong class="order-slot-live-line">${escapeHtml(slotInfo.timeLabel)}${slotInfo.isTimeUpdated ? ` <span class="slot-updated-pill">Time updated</span>` : ""}</strong>${slotInfo.isTimeUpdated ? `<small class="slot-updated-note">Previously ${escapeHtml(slotInfo.originalLabel)}</small>` : ""}</div><div class="track-order-items">${Object.values(order.items || {}).map(item => `${escapeHtml(item.name)} × ${item.quantity}`).join(" · ")}</div></div><div class="track-status-copy"><strong>${escapeHtml(order.status)}</strong><span>${order.status === "Ready to Collect" ? "Your order is ready. Head to the pickup counter." : "We’ll update your order here as it moves through the kitchen."}</span></div><div class="stepper">${steps.map((step, index) => `<div class="step ${index <= statusIndex(order.status) ? "done" : ""} ${index === statusIndex(order.status) ? "current" : ""}"><span class="step-dot">${index < statusIndex(order.status) ? "✓" : index + 1}</span><span>${step === "Order Placed" ? "Placed" : step === "Ready to Collect" ? "Ready" : step}</span></div>`).join("")}</div>${["Order Placed", "Confirmed"].includes(order.status) ? `<button class="text-button cancel-order" data-order-id="${escapeHtml(order.id)}">Cancel order</button>` : ""}</article>`;
+  }).join("");
   const refundMarkup = order => {
     if (order.status !== "Rejected" && order.refundStatus !== "Refunded" && order.paymentStatus !== "Refunded") return "";
     const amount = Number(order.refundAmount ?? order.totalAmount) || 0;
     const refId = order.refundId || `REF-${String(order.id || "").slice(0, 8).toUpperCase()}`;
     return `<div class="refund-banner"><span class="refund-banner-icon"><i data-lucide="rotate-ccw"></i></span><div><strong>Refund Issued (Demo) · ${rupees(amount)}</strong><span>Order rejected by canteen · Refund ID: <code>${escapeHtml(refId)}</code></span></div></div>`;
   };
-  const recentMarkup = recentOrders.map(order => `<article class="order-card recent-order-card"><div class="order-head"><div><span class="order-kicker">${order.status === "Collected" ? "COMPLETED ORDER" : order.status === "Rejected" ? "REJECTED & REFUNDED" : "ORDER UPDATE"}</span><div class="token">#${escapeHtml(token(order))}</div></div>${orderActions(order)}</div><p>${Object.values(order.items || {}).map(item => `${escapeHtml(item.name)} × ${item.quantity}`).join(" · ")}</p>${refundMarkup(order)}${order.status === "Collected" ? feedbackMarkup(order) : ""}</article>`).join("");
+  const recentMarkup = recentOrders.map(order => {
+    const slotInfo = resolveStudentOrderSlot(order);
+    return `<article class="order-card recent-order-card"><div class="order-head"><div><span class="order-kicker">${order.status === "Collected" ? "COMPLETED ORDER" : order.status === "Rejected" ? "REJECTED & REFUNDED" : "ORDER UPDATE"}</span><div class="token">#${escapeHtml(token(order))}</div></div>${orderActions(order)}</div><p>${Object.values(order.items || {}).map(item => `${escapeHtml(item.name)} × ${item.quantity}`).join(" · ")}</p><div class="recent-order-slot"><span><i data-lucide="clock-3"></i> ${slotInfo.breakName ? `${escapeHtml(slotInfo.breakName)} · ` : ""}${escapeHtml(slotInfo.timeLabel)}</span>${slotInfo.isTimeUpdated ? `<span class="slot-updated-pill">Time updated</span>` : ""}</div>${refundMarkup(order)}${order.status === "Collected" ? feedbackMarkup(order) : ""}</article>`;
+  }).join("");
   const orderState = !ordersLoaded
     ? `<div class="order-card">Loading orders…</div>`
     : ordersError
       ? `<div class="empty-state"><h2>Orders could not be loaded</h2><p>${escapeHtml(ordersError)}</p><p>Check your connection and Firestore access, then reload this page.</p></div>`
       : activeMarkup || `<div class="empty-state"><i data-lucide="receipt-text"></i><h2>No active orders</h2><p>${recentOrders.length ? "Your completed orders are listed below." : "Your upcoming pickups will appear here."}</p>${recentOrders.length ? "" : `<button class="primary-btn" data-route="menu">Order food</button>`}</div>`;
-  document.getElementById("mainContent").innerHTML = `<div class="orders-page"><h1 class="page-title">My orders</h1>${orderState}${!ordersError && recentOrders.length ? `<h2 class="recent-orders-title">Recent orders</h2>${recentMarkup}` : ""}<dialog class="order-details-dialog" id="orderDetailsDialog"><div class="order-details-head"><div><span class="order-kicker">Order details</span><h2 id="orderDetailsTitle"></h2></div><form method="dialog"><button class="order-dialog-close" aria-label="Close order details"><i data-lucide="x"></i></button></form></div><div id="orderDetailsBody"></div></dialog></div>`;
+  document.getElementById("mainContent").innerHTML = `<div class="orders-page"><h1 class="page-title">My orders</h1>${orderState}${buildStudentTodaySlotsMarkup({ heading: "Today’s Pickup Slots" })}${!ordersError && recentOrders.length ? `<h2 class="recent-orders-title">Recent orders</h2>${recentMarkup}` : ""}<dialog class="order-details-dialog" id="orderDetailsDialog"><div class="order-details-head"><div><span class="order-kicker">Order details</span><h2 id="orderDetailsTitle"></h2></div><form method="dialog"><button class="order-dialog-close" aria-label="Close order details"><i data-lucide="x"></i></button></form></div><div id="orderDetailsBody"></div></dialog></div>`;
   bindDynamic();
   if (window.lucide) lucide.createIcons();
   document.querySelectorAll(".order-menu-trigger").forEach(button => button.onclick = () => {
@@ -982,7 +1072,9 @@ function renderOrders() {
     const refundRow = isRefunded
       ? `<div><span>Refund (Demo)</span><strong>${rupees(order.refundAmount ?? order.totalAmount ?? 0)} · ${escapeHtml(order.refundId || `REF-${String(order.id || "").slice(0, 8).toUpperCase()}`)}</strong></div>`
       : "";
-    document.getElementById("orderDetailsBody").innerHTML = `<div class="order-detail-meta"><div><span>Customer name</span><strong>${escapeHtml(order.customerName || order.studentName || profileData.fullName || currentUser.displayName || "Customer")}</strong></div><div><span>Order ID</span><strong>${escapeHtml(order.id)}</strong></div><div><span>Placed</span><strong>${escapeHtml(createdLabel)}</strong></div><div><span>Pickup time</span><strong>${escapeHtml(pickupTimeOnly(order.pickupSlot) || "—")}</strong></div><div><span>Payment</span><strong>${escapeHtml(paymentMethod)} · ${escapeHtml(isRefunded ? "Refunded" : order.paymentStatus || "—")}</strong></div>${refundRow}</div><div class="table-scroll"><table class="admin-table order-detail-items"><thead><tr><th>Item</th><th>Qty</th><th>Price</th><th>Subtotal</th></tr></thead><tbody>${itemRows}</tbody></table></div><div class="order-detail-total"><span>${escapeHtml(order.status || "Order")}</span><strong>${rupees(order.totalAmount || 0)}</strong></div>`;
+    const slotInfo = resolveStudentOrderSlot(order);
+    const pickupDetailText = `${slotInfo.breakName ? `${slotInfo.breakName} · ` : ""}${slotInfo.timeLabel}${slotInfo.isTimeUpdated ? ` (updated from ${slotInfo.originalLabel})` : ""}`;
+    document.getElementById("orderDetailsBody").innerHTML = `<div class="order-detail-meta"><div><span>Customer name</span><strong>${escapeHtml(order.customerName || order.studentName || profileData.fullName || currentUser.displayName || "Customer")}</strong></div><div><span>Order ID</span><strong>${escapeHtml(order.id)}</strong></div><div><span>Placed</span><strong>${escapeHtml(createdLabel)}</strong></div><div><span>Pickup time</span><strong>${escapeHtml(pickupDetailText || "—")}</strong></div><div><span>Payment</span><strong>${escapeHtml(paymentMethod)} · ${escapeHtml(isRefunded ? "Refunded" : order.paymentStatus || "—")}</strong></div>${refundRow}</div><div class="table-scroll"><table class="admin-table order-detail-items"><thead><tr><th>Item</th><th>Qty</th><th>Price</th><th>Subtotal</th></tr></thead><tbody>${itemRows}</tbody></table></div><div class="order-detail-total"><span>${escapeHtml(order.status || "Order")}</span><strong>${rupees(order.totalAmount || 0)}</strong></div>`;
     document.querySelectorAll(".order-menu").forEach(node => { node.hidden = true; });
     document.getElementById("orderDetailsDialog").showModal();
     if (window.lucide) lucide.createIcons();
@@ -1313,6 +1405,12 @@ function startPublicListeners() {
       pickupSlots = nextSlots;
       if (currentRoute === "home") renderHome();
       if (currentRoute === "checkout") renderCheckout();
+      if (currentRoute === "orders") {
+        const activeEl = document.activeElement;
+        const isTyping = activeEl && ["INPUT", "TEXTAREA"].includes(activeEl.tagName);
+        const dialogOpen = document.getElementById("orderDetailsDialog")?.open;
+        if (!isTyping && !dialogOpen) renderOrders();
+      }
     }, error => toast(`Pickup slots could not sync: ${error.message}`, "error"))
   );
   unsubscribers.push(
