@@ -185,6 +185,28 @@ export function formatMinuteHHMM(minuteOfDay) {
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
 }
 
+export function minuteTo12HourParts(minuteOfDay) {
+  const num = Number(minuteOfDay);
+  if (!Number.isFinite(num)) return { hour: 12, minute: 0, period: "AM" };
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(num)));
+  const h24 = Math.floor(clamped / 60);
+  const minute = clamped % 60;
+  const period = h24 >= 12 ? "PM" : "AM";
+  const hour = h24 % 12 || 12;
+  return { hour, minute, period };
+}
+
+export function hour12ToMinute(hour, minute, period) {
+  const h = Number(hour);
+  const m = Number(minute);
+  const p = String(period || "").trim().toUpperCase();
+  if (!Number.isInteger(h) || h < 1 || h > 12) return null;
+  if (!Number.isInteger(m) || m < 0 || m > 59) return null;
+  if (p !== "AM" && p !== "PM") return null;
+  const h24 = (h % 12) + (p === "PM" ? 12 : 0);
+  return h24 * 60 + m;
+}
+
 export function normalizeSlotTimeOverride(raw) {
   if (!raw || typeof raw !== "object") return null;
   const toMinute = (minuteVal, timeVal) => {

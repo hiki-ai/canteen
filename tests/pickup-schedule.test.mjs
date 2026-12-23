@@ -10,7 +10,9 @@ import {
   getIstDateKey,
   getSlotAdminStatus,
   getSlotStudentStatus,
+  hour12ToMinute,
   isEatingTime,
+  minuteTo12HourParts,
   normalizeSlotTimeOverride,
   parseTimeHHMM,
   summarizeDailySlots
@@ -171,6 +173,27 @@ test("supports parsing, formatting, and normalizing custom slot times", () => {
   assert.equal(spec?.startMinute, 690);
   assert.equal(spec?.endMinute, 695);
   assert.equal(getDefaultSlotSpec("missing"), null);
+});
+
+test("converts between minutes-of-day and 12-hour AM/PM parts accurately", () => {
+  assert.deepEqual(minuteTo12HourParts(0), { hour: 12, minute: 0, period: "AM" });
+  assert.deepEqual(minuteTo12HourParts(690), { hour: 11, minute: 30, period: "AM" });
+  assert.deepEqual(minuteTo12HourParts(720), { hour: 12, minute: 0, period: "PM" });
+  assert.deepEqual(minuteTo12HourParts(765), { hour: 12, minute: 45, period: "PM" });
+  assert.deepEqual(minuteTo12HourParts(785), { hour: 1, minute: 5, period: "PM" });
+  assert.deepEqual(minuteTo12HourParts(1439), { hour: 11, minute: 59, period: "PM" });
+
+  assert.equal(hour12ToMinute(12, 0, "AM"), 0);
+  assert.equal(hour12ToMinute(11, 30, "AM"), 690);
+  assert.equal(hour12ToMinute(12, 0, "PM"), 720);
+  assert.equal(hour12ToMinute(12, 45, "PM"), 765);
+  assert.equal(hour12ToMinute(1, 5, "PM"), 785);
+  assert.equal(hour12ToMinute(11, 59, "PM"), 1439);
+
+  assert.equal(hour12ToMinute(0, 10, "AM"), null);
+  assert.equal(hour12ToMinute(13, 0, "PM"), null);
+  assert.equal(hour12ToMinute(10, 60, "AM"), null);
+  assert.equal(hour12ToMinute(10, 30, "XX"), null);
 });
 
 test("applies custom slotTimes overrides across date rollover and ignores invalid overrides", () => {

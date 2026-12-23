@@ -21,9 +21,10 @@ import {
   getIstDateKey,
   getIstDateParts,
   getSlotAdminStatus,
+  hour12ToMinute,
   istDateFromMinute,
+  minuteTo12HourParts,
   normalizeCapacity,
-  parseTimeHHMM,
   slotBreakKey,
   summarizeDailySlots,
   toDate
@@ -491,10 +492,35 @@ function openSlotCapacityModal(slot) {
   const defaultSpec = getDefaultSlotSpec(slot.slotKey);
   const currentStartParts = getIstDateParts(slot.startsAt || new Date());
   const currentEndParts = getIstDateParts(slot.endsAt || new Date());
-  const initialStart = formatMinuteHHMM(currentStartParts.minuteOfDay);
-  const initialEnd = formatMinuteHHMM(currentEndParts.minuteOfDay);
-  const defaultStart = defaultSpec ? formatMinuteHHMM(defaultSpec.startMinute) : initialStart;
-  const defaultEnd = defaultSpec ? formatMinuteHHMM(defaultSpec.endMinute) : initialEnd;
+  const initialStartMin = currentStartParts.minuteOfDay;
+  const initialEndMin = currentEndParts.minuteOfDay;
+  const defaultStartMin = defaultSpec ? defaultSpec.startMinute : initialStartMin;
+  const defaultEndMin = defaultSpec ? defaultSpec.endMinute : initialEndMin;
+  const initialStart12 = minuteTo12HourParts(initialStartMin);
+  const initialEnd12 = minuteTo12HourParts(initialEndMin);
+  const defaultStart12 = minuteTo12HourParts(defaultStartMin);
+  const defaultEnd12 = minuteTo12HourParts(defaultEndMin);
+  const buildTime12Picker = (prefix, label, parts) => {
+    const hourOptions = Array.from({ length: 12 }, (_, idx) => {
+      const h = idx + 1;
+      return `<option value="${h}" ${h === parts.hour ? "selected" : ""}>${String(h).padStart(2, "0")}</option>`;
+    }).join("");
+    const minuteOptions = Array.from({ length: 60 }, (_, m) =>
+      `<option value="${m}" ${m === parts.minute ? "selected" : ""}>${String(m).padStart(2, "0")}</option>`
+    ).join("");
+    return `<div class="slot-time-12h-field">
+      <span>${escapeHtml(label)}</span>
+      <div class="slot-time-12h-row" role="group" aria-label="${escapeHtml(label)}">
+        <select name="${prefix}Hour" aria-label="${escapeHtml(label)} hour">${hourOptions}</select>
+        <span class="slot-time-sep" aria-hidden="true">:</span>
+        <select name="${prefix}Minute" aria-label="${escapeHtml(label)} minute">${minuteOptions}</select>
+        <select name="${prefix}Period" aria-label="${escapeHtml(label)} AM or PM">
+          <option value="AM" ${parts.period === "AM" ? "selected" : ""}>AM</option>
+          <option value="PM" ${parts.period === "PM" ? "selected" : ""}>PM</option>
+        </select>
+      </div>
+    </div>`;
+  };
   const otherSlots = todaySlots().filter(item => item.id !== slot.id);
   const isCurrentlyDisabled = slot.isAvailable === false;
   const dialog = document.createElement("dialog");
@@ -506,17 +532,11 @@ function openSlotCapacityModal(slot) {
       </div>
       <form method="dialog"><button class="order-dialog-close" aria-label="Close"><i data-lucide="x"></i></button></form>
     </div>
-    <p>Update the pickup timing (Asia/Kolkata IST) and maximum booking capacity for <strong>${escapeHtml(formatSlotTimeRange(slot))}</strong>.</p>
+    <p>Update the pickup timing (12-hour IST format) and maximum booking capacity for <strong>${escapeHtml(formatSlotTimeRange(slot))}</strong>.</p>
     <form class="admin-capacity-form" id="slotCapacityForm">
       <div class="slot-time-fields">
-        <label class="admin-confirm-input">
-          <span>Start time (IST)</span>
-          <input type="time" name="startTime" value="${escapeHtml(initialStart)}" required>
-        </label>
-        <label class="admin-confirm-input">
-          <span>End time (IST)</span>
-          <input type="time" name="endTime" value="${escapeHtml(initialEnd)}" required>
-        </label>
+        ${buildTime12Picker("start", "Start time (IST)", initialStart12)}
+        ${buildTime12Picker("end", "End time (IST)", initialEnd12)}
       </div>
       <div class="slot-time-preview" id="slotTimePreview" aria-live="polite"></div>
       ${defaultSpec ? `<div class="slot-reset-row">
@@ -544,19 +564,30 @@ function openSlotCapacityModal(slot) {
   document.body.append(dialog);
 
   const form = dialog.querySelector("#slotCapacityForm");
-  const startInput = form.elements.namedItem("startTime");
-  const endInput = form.elements.namedItem("endTime");
+  const startHourEl = form.elements.namedItem("startHour");
+  const startMinEl = form.elements.namedItem("startMinute");
+  const startPeriodEl = form.elements.namedItem("startPeriod");
+  const endHourEl = form.elements.namedItem("endHour");
+  const endMinEl = form.elements.namedItem("endMinute");
+  const endPeriodEl = form.elements.namedItem("endPeriod");
   const previewEl = dialog.querySelector("#slotTimePreview");
   const resetBtn = dialog.querySelector("#resetSlotTimeBtn");
-
   const enableCheckbox = form.elements.namedItem("enableSlot");
 
+  const getStartMinute = () => hour12ToMinute(startHourEl.value, startMinEl.value, startPeriodEl.value);
+  const getEndMinute = () => hour12ToMinute(endHourEl.value, endMinEl.value, endPeriodEl.value);
+  const setTimePicker = (prefix, parts) => {
+    form.elements.namedItem(`${prefix}Hour`).value = String(parts.hour);
+    form.elements.namedItem(`${prefix}Minute`).value = String(parts.minute);
+    form.elements.namedItem(`${prefix}Period`).value = parts.period;
+  };
+
   const updatePreview = () => {
+    const startMin = getStartMinute();
+    const endMin = getEndMinute();
     if (resetBtn) {
-      resetBtn.disabled = startInput.value === defaultStart && endInput.value === defaultEnd;
+      resetBtn.disabled = startMin === defaultStartMin && endMin === defaultEndMin;
     }
-    const startMin = parseTimeHHMM(startInput.value);
-    const endMin = parseTimeHHMM(endInput.value);
     if (startMin === null || endMin === null) {
       previewEl.className = "slot-time-preview tone-error";
       previewEl.textContent = "Choose both start and end times.";
@@ -595,12 +626,13 @@ function openSlotCapacityModal(slot) {
     }
   };
 
-  startInput.addEventListener("input", updatePreview);
-  endInput.addEventListener("input", updatePreview);
+  [startHourEl, startMinEl, startPeriodEl, endHourEl, endMinEl, endPeriodEl].forEach(el => {
+    el.addEventListener("change", updatePreview);
+  });
   enableCheckbox?.addEventListener("change", updatePreview);
   resetBtn?.addEventListener("click", () => {
-    startInput.value = defaultStart;
-    endInput.value = defaultEnd;
+    setTimePicker("start", defaultStart12);
+    setTimePicker("end", defaultEnd12);
     updatePreview();
   });
   updatePreview();
@@ -608,12 +640,10 @@ function openSlotCapacityModal(slot) {
   dialog.querySelector("#cancelCapBtn").onclick = () => dialog.close();
   form.onsubmit = async event => {
     event.preventDefault();
-    const startVal = startInput.value.trim();
-    const endVal = endInput.value.trim();
-    const startMin = parseTimeHHMM(startVal);
-    const endMin = parseTimeHHMM(endVal);
+    const startMin = getStartMinute();
+    const endMin = getEndMinute();
     if (startMin === null || endMin === null) {
-      notify("Enter valid start and end times (HH:MM).", true);
+      notify("Select valid start and end times (12-hour format).", true);
       return;
     }
     if (endMin <= startMin) {
