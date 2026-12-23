@@ -766,7 +766,7 @@ function renderKitchen() {
     btn.disabled = true;
     try {
       await rejectFirestoreOrder(btn.dataset.kitchenReject, adminUser.uid);
-      notify("Order rejected and stock/slot released.");
+      notify("Order rejected, stock/slot released, and full demo refund issued.");
     } catch (error) {
       notify(`Could not reject order: ${error.message}`, true);
       btn.disabled = false;
@@ -907,7 +907,7 @@ function renderOrders() {
     button.disabled = true;
     try {
       await rejectFirestoreOrder(button.dataset.reject, adminUser.uid);
-      notify("Order rejected and stock/slot released.");
+      notify("Order rejected, stock/slot released, and full demo refund issued.");
     } catch (error) {
       notify(`Could not reject order: ${error.message}`, true);
       button.disabled = false;
@@ -1123,7 +1123,26 @@ function renderSlots() {
 }
 
 function renderPayments() {
-  content.innerHTML = `<div id="adminNotice" class="admin-notice" hidden></div><div class="admin-title"><div><h1>Payments</h1><small>Checkout prototype records; no real payments are processed.</small></div></div><section class="table-card table-scroll">${payments.length ? `<table class="admin-table"><thead><tr><th>Transaction</th><th>Order</th><th>Method</th><th>Amount</th><th>Status</th></tr></thead><tbody>${payments.map(payment => `<tr><td>${escapeHtml(payment.transactionId || "—")}</td><td>${escapeHtml(payment.orderId)}</td><td>${escapeHtml(paymentMethodLabel(payment.paymentMethod))}</td><td>${rupees(payment.amount || 0)}</td><td>${escapeHtml(payment.paymentStatus)}</td></tr>`).join("")}</tbody></table>` : "<p class='admin-empty'>No payment records yet.</p>"}</section>`;
+  const netDemoRevenue = payments
+    .filter(p => ["Simulated", "Paid"].includes(p.paymentStatus))
+    .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+  const refundedTotal = payments
+    .filter(p => p.paymentStatus === "Refunded" || p.refundStatus === "Refunded")
+    .reduce((sum, p) => sum + (Number(p.refundAmount ?? p.amount) || 0), 0);
+  const refundedCount = payments.filter(p => p.paymentStatus === "Refunded" || p.refundStatus === "Refunded").length;
+
+  content.innerHTML = `<div id="adminNotice" class="admin-notice" hidden></div>
+    <div class="admin-title"><div><h1>Payments & Refunds</h1><small>Checkout prototype records; rejecting an order automatically issues a full demo refund.</small></div></div>
+    <div class="menu-admin-stats">
+      <div><strong>${rupees(netDemoRevenue)}</strong><span>Net demo revenue</span></div>
+      <div><strong>${rupees(refundedTotal)}</strong><span>Total refunded (${refundedCount})</span></div>
+      <div><strong>${payments.length}</strong><span>Total payment records</span></div>
+    </div>
+    <section class="table-card table-scroll">${payments.length ? `<table class="admin-table"><thead><tr><th>Transaction</th><th>Order</th><th>Method</th><th>Amount</th><th>Status</th><th>Refund ID</th></tr></thead><tbody>${payments.map(payment => {
+      const isRefunded = payment.paymentStatus === "Refunded" || payment.refundStatus === "Refunded";
+      const pillClass = isRefunded ? "availability-pill disabled" : "availability-pill";
+      return `<tr><td>${escapeHtml(payment.transactionId || "—")}</td><td>${escapeHtml(payment.orderId)}</td><td>${escapeHtml(paymentMethodLabel(payment.paymentMethod))}</td><td>${rupees(payment.amount || 0)}</td><td><span class="${pillClass}">${escapeHtml(isRefunded ? "Refunded (Demo)" : payment.paymentStatus)}</span></td><td>${isRefunded ? `<code>${escapeHtml(payment.refundId || `REF-${String(payment.orderId || "").slice(0, 8).toUpperCase()}`)}</code>` : "—"}</td></tr>`;
+    }).join("")}</tbody></table>` : "<p class='admin-empty'>No payment records yet.</p>"}</section>`;
 }
 
 function renderFeedback() {
@@ -1278,7 +1297,8 @@ function renderAnalytics() {
     revenueByMethod.set(key, (revenueByMethod.get(key) || 0) + (Number(p.amount) || 0));
   });
   const paidTotal = payments.filter(p => ["Simulated", "Paid"].includes(p.paymentStatus)).reduce((s, p) => s + (Number(p.amount) || 0), 0);
-  const pendingTotal = payments.filter(p => p.paymentStatus === "Pending").reduce((s, p) => s + (Number(p.amount) || 0), 0);
+  const refundedTotal = payments.filter(p => p.paymentStatus === "Refunded" || p.refundStatus === "Refunded").reduce((s, p) => s + (Number(p.refundAmount ?? p.amount) || 0), 0);
+  const refundedCount = payments.filter(p => p.paymentStatus === "Refunded" || p.refundStatus === "Refunded").length;
 
   const rangeLabel = { today: "Today (IST)", "7d": "Last 7 days", "30d": "Last 30 days" }[analyticsFilters.range] || "Today";
   const sim = simulateQueueImpact({
@@ -1315,8 +1335,8 @@ function renderAnalytics() {
     <div class="stat-grid" style="margin-top:12px">
       <div class="stat-card"><div class="stat-card-head"><span>Avg ready → collected</span><i data-lucide="package-check"></i></div><strong>${metrics.avgReadyToCollectMinutes !== null ? `${metrics.avgReadyToCollectMinutes} min` : "Insufficient data"}</strong><small>Counter pickup interval (not wait)</small></div>
       <div class="stat-card"><div class="stat-card-head"><span>Measured pickup wait</span><i data-lucide="clock"></i></div><strong>${metrics.avgMeasuredWaitMinutes !== null ? `${metrics.avgMeasuredWaitMinutes} min` : "Insufficient data"}</strong><small>Requires arrivalAt + collectedAt</small></div>
-      <div class="stat-card"><div class="stat-card-head"><span>Recorded order value</span><i data-lucide="indian-rupee"></i></div><strong>${rupees(paidTotal)}</strong><small>Simulated UPI & Card (all time)</small></div>
-      <div class="stat-card"><div class="stat-card-head"><span>Legacy pending</span><i data-lucide="wallet"></i></div><strong>${rupees(pendingTotal)}</strong><small>Existing records only</small></div>
+      <div class="stat-card"><div class="stat-card-head"><span>Net order value</span><i data-lucide="indian-rupee"></i></div><strong>${rupees(paidTotal)}</strong><small>Excludes refunded orders</small></div>
+      <div class="stat-card"><div class="stat-card-head"><span>Total refunded</span><i data-lucide="rotate-ccw"></i></div><strong>${rupees(refundedTotal)}</strong><small>${refundedCount} rejected order${refundedCount === 1 ? "" : "s"} (Demo)</small></div>
     </div>
 
     <div class="admin-grid">

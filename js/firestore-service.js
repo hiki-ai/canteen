@@ -310,9 +310,11 @@ export async function rejectFirestoreOrder(orderId, adminUid) {
     }
 
     const slotRef = doc(db, "pickupSlots", order.pickupSlotId);
+    const paymentRef = doc(db, "payments", orderId);
     const entries = Object.entries(order.items || {});
-    const [slotSnapshot, ...itemSnapshots] = await Promise.all([
+    const [slotSnapshot, paymentSnapshot, ...itemSnapshots] = await Promise.all([
       transaction.get(slotRef),
+      transaction.get(paymentRef),
       ...entries.map(([itemId]) => transaction.get(doc(db, "menuItems", itemId)))
     ]);
     if (!slotSnapshot.exists()) throw new Error("The reserved pickup slot is missing; ask an administrator to reconcile it.");
@@ -321,12 +323,29 @@ export async function rejectFirestoreOrder(orderId, adminUid) {
     }
 
     const timestamp = serverTimestamp();
+    const refundAmount = Number(order.totalAmount) || 0;
+    const refundId = `REF-${orderId.slice(0, 8).toUpperCase()}`;
     transaction.update(orderRef, {
       status: "Rejected",
       inventoryReleased: true,
+      paymentStatus: "Refunded",
+      refundStatus: "Refunded",
+      refundAmount,
+      refundId,
+      refundedAt: timestamp,
       updatedAt: timestamp,
       rejectedBy: adminUid
     });
+    if (paymentSnapshot.exists()) {
+      transaction.update(paymentRef, {
+        paymentStatus: "Refunded",
+        refundStatus: "Refunded",
+        refundAmount,
+        refundId,
+        refundedAt: timestamp,
+        refundReason: "Order rejected by canteen"
+      });
+    }
     transaction.set(
       doc(db, "users", order.userId, "notifications", notificationId(orderId, "Rejected")),
       statusNotification(orderId, order, "Rejected")

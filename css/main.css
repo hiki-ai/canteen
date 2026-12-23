@@ -167,3 +167,15 @@ body.dark{--bg:#111813;--surface:#18211b;--text:#edf5ef;--muted:#a8b4ac;--border
 .dark .rush-widget{background:#18211b}
 .dark .rush-metrics-grid>div{background:#1f2a22}
 @media(max-width:760px){.rush-metrics-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.rush-widget{padding:14px}}
+
+
+/* Refund banner on rejected student orders */
+.refund-banner{display:flex;align-items:flex-start;gap:10px;margin-top:12px;padding:12px 14px;border:1px solid #b8dfc2;border-radius:13px;background:#f2faf4;color:#14532d;font-size:12px}
+.refund-banner-icon{width:32px;height:32px;flex:0 0 32px;border-radius:10px;background:#eaf7ee;color:#15803d;display:grid;place-items:center}
+.refund-banner-icon svg{width:16px;height:16px}
+.refund-banner>div{display:grid;gap:2px}
+.refund-banner span{color:#166534;font-size:11px}
+.refund-banner code{font-weight:800;background:#e2f4e7;padding:1px 5px;border-radius:5px}
+.dark .refund-banner{background:#1c3022;border-color:#2f5c3e;color:#bbf7d0}
+.dark .refund-banner span{color:#86efac}
+.dark .refund-banner code{background:#24402d;color:#dcfce7}

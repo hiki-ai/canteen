@@ -17,7 +17,7 @@ const statusCopy = {
   "Ready to Collect": ["Your Order Is Ready!", "Please visit the canteen pickup counter."],
   Collected: ["Order Collected", "Thanks for ordering with BVC Canteen."],
   Cancelled: ["Order Cancelled", "Your order has been cancelled."],
-  Rejected: ["Order Rejected", "The canteen could not fulfil this order."]
+  Rejected: ["Order Rejected — Refund Issued", "The canteen could not fulfil this order. Your full refund (Demo) has been issued."]
 };
 
 function orderToken(notification) {
@@ -35,6 +35,13 @@ function notificationCopy(notification, role) {
       title: "New Order Received!",
       message: `Order ${token} has been placed.`,
       icon: "shopping-bag"
+    };
+  }
+  if (notification.status === "Rejected") {
+    return {
+      title: "Order Rejected — Refund Issued",
+      message: `The canteen could not fulfil this order. Refund of ${formatAmount(notification.totalAmount)} (Demo) has been issued. (${token})`,
+      icon: "rotate-ccw"
     };
   }
   const [title, message] = statusCopy[notification.status] || ["Order update", "Your order status has changed."];

@@ -350,18 +350,23 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly([
             'status', 'updatedAt', 'rejectedBy', 'inventoryReleased',
-            'confirmedAt', 'preparationStartedAt', 'readyAt', 'collectedAt'
+            'confirmedAt', 'preparationStartedAt', 'readyAt', 'collectedAt',
+            'paymentStatus', 'refundStatus', 'refundAmount', 'refundId', 'refundedAt'
           ])
         && (
           (
             request.resource.data.status == 'Rejected'
             && request.resource.data.inventoryReleased == true
             && resource.data.inventoryReleased != true
+            && (!('paymentStatus' in request.resource.data) || request.resource.data.paymentStatus == 'Refunded')
+            && (!('refundStatus' in request.resource.data) || request.resource.data.refundStatus == 'Refunded')
+            && (!('refundAmount' in request.resource.data) || request.resource.data.refundAmount == resource.data.totalAmount)
+            && (!('refundedAt' in request.resource.data) || request.resource.data.refundedAt == request.time)
           )
           || (
             request.resource.data.status != 'Rejected'
             && !request.resource.data.diff(resource.data).affectedKeys()
-              .hasAny(['inventoryReleased'])
+              .hasAny(['inventoryReleased', 'paymentStatus', 'refundStatus', 'refundAmount', 'refundId', 'refundedAt'])
           )
         )
         && (
@@ -431,7 +436,15 @@ service cloud.firestore {
       allow read: if isAdmin() || (
         signedIn() && resource.data.userId == request.auth.uid
       );
-      allow update: if false;
+      allow update: if isAdmin()
+        && resource.data.paymentStatus in ['Simulated', 'Paid', 'Pending']
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['paymentStatus', 'refundStatus', 'refundAmount', 'refundId', 'refundedAt', 'refundReason'])
+        && request.resource.data.paymentStatus == 'Refunded'
+        && request.resource.data.refundStatus == 'Refunded'
+        && request.resource.data.refundAmount == resource.data.amount
+        && request.resource.data.refundedAt == request.time
+        && orderAfter(paymentId).status == 'Rejected';
       allow delete: if isAdmin();
     }
 
