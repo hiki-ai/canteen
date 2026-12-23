@@ -153,6 +153,64 @@ export function buildDailyFixedSlotSpecs() {
   return specs;
 }
 
+export function formatBreakWindowLabel(slots, fallback = "") {
+  const valid = (Array.isArray(slots) ? slots : [])
+    .map(slot => ({
+      start: toDate(slot?.startsAt)?.getTime() || 0,
+      end: toDate(slot?.endsAt)?.getTime() || 0
+    }))
+    .filter(item => item.start > 0 && item.end > 0);
+  if (!valid.length) return fallback;
+  const minStart = Math.min(...valid.map(item => item.start));
+  const maxEnd = Math.max(...valid.map(item => item.end));
+  return `${formatIstTime(new Date(minStart))} – ${formatIstTime(new Date(maxEnd))}`;
+}
+
+export function parseTimeHHMM(value) {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(String(value || "").trim());
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return null;
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
+  return hours * 60 + minutes;
+}
+
+export function formatMinuteHHMM(minuteOfDay) {
+  const num = Number(minuteOfDay);
+  if (!Number.isFinite(num)) return "";
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(num)));
+  const hours = Math.floor(clamped / 60);
+  const minutes = clamped % 60;
+  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+}
+
+export function normalizeSlotTimeOverride(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const toMinute = (minuteVal, timeVal) => {
+    if (typeof minuteVal === "number" && Number.isInteger(minuteVal)) return minuteVal;
+    if (typeof minuteVal === "string" && /^\d+$/.test(minuteVal.trim())) return Number(minuteVal.trim());
+    if (minuteVal !== undefined) return null;
+    return parseTimeHHMM(timeVal);
+  };
+  const startMinute = toMinute(raw.startMinute, raw.startTime);
+  const endMinute = toMinute(raw.endMinute, raw.endTime);
+  if (startMinute === null || endMinute === null) return null;
+  if (startMinute < 0 || startMinute >= 24 * 60 || endMinute <= startMinute || endMinute > 24 * 60 - 1) {
+    return null;
+  }
+  return {
+    startMinute,
+    endMinute,
+    startTime: formatMinuteHHMM(startMinute),
+    endTime: formatMinuteHHMM(endMinute)
+  };
+}
+
+export function getDefaultSlotSpec(slotKey) {
+  return buildDailyFixedSlotSpecs().find(spec => spec.slotKey === slotKey) || null;
+}
+
 export function buildSlotId(dateKey, slotKey) {
   return `slot-${dateKey}-${slotKey}`;
 }
@@ -166,16 +224,21 @@ export function normalizeCapacity(value, fallback = DEFAULT_SLOT_CAPACITY) {
 export function buildTodayPickupSlots({
   now = new Date(),
   defaultCapacity = DEFAULT_SLOT_CAPACITY,
-  slotCapacities = {}
+  slotCapacities = {},
+  slotTimes = {}
 } = {}) {
   const baseCapacity = normalizeCapacity(defaultCapacity, DEFAULT_SLOT_CAPACITY);
   const nowDate = toDate(now) || new Date();
   const { dateKey } = getIstDateParts(nowDate);
   const capacities = slotCapacities && typeof slotCapacities === "object" ? slotCapacities : {};
+  const customTimes = slotTimes && typeof slotTimes === "object" ? slotTimes : {};
 
   return buildDailyFixedSlotSpecs().map(spec => {
-    const startsAt = istDateFromMinute(dateKey, spec.startMinute);
-    const endsAt = istDateFromMinute(dateKey, spec.endMinute);
+    const override = normalizeSlotTimeOverride(customTimes[spec.slotKey]);
+    const startMinute = override ? override.startMinute : spec.startMinute;
+    const endMinute = override ? override.endMinute : spec.endMinute;
+    const startsAt = istDateFromMinute(dateKey, startMinute);
+    const endsAt = istDateFromMinute(dateKey, endMinute);
     const label = `${formatIstTime(startsAt)} – ${formatIstTime(endsAt)}`;
     const capacity = normalizeCapacity(capacities[spec.slotKey], baseCapacity);
     return {

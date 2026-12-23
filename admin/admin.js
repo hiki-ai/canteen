@@ -1,6 +1,6 @@
 import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
 import {
-  collection, doc, getDoc, getDocs, onSnapshot, runTransaction, serverTimestamp, setDoc, updateDoc, writeBatch
+  collection, deleteField, doc, getDoc, getDocs, onSnapshot, runTransaction, serverTimestamp, setDoc, updateDoc, writeBatch
 } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
 import { auth, db } from "../js/firebase.js";
 import { demoMenuItems } from "../js/demo-menu.js";
@@ -13,11 +13,17 @@ import {
   FIXED_DAILY_BREAKS,
   buildTodayPickupSlots,
   filterTodayFixedSlots,
+  formatBreakWindowLabel,
   formatIstTime,
+  formatMinuteHHMM,
   formatSlotTimeRange,
+  getDefaultSlotSpec,
   getIstDateKey,
+  getIstDateParts,
   getSlotAdminStatus,
+  istDateFromMinute,
   normalizeCapacity,
+  parseTimeHHMM,
   slotBreakKey,
   summarizeDailySlots,
   toDate
@@ -43,7 +49,7 @@ let slots = [];
 let payments = [];
 let feedbackItems = [];
 let students = [];
-let canteenSettings = { isOpen: true, notice: "", defaultCapacity: DEFAULT_SLOT_CAPACITY, slotCapacities: {} };
+let canteenSettings = { isOpen: true, notice: "", defaultCapacity: DEFAULT_SLOT_CAPACITY, slotCapacities: {}, slotTimes: {} };
 let adminUser = null;
 let activePanel = "overview";
 let menuReady = false;
@@ -84,7 +90,7 @@ function hideAppLoader() {
 
 function clearListeners() {
   unsubscribers.forEach(unsub => {
-    try { unsub(); } catch (_) {}
+    try { unsub(); } catch (_) { }
   });
   unsubscribers = [];
   if (rolloverIntervalId) {
@@ -186,7 +192,7 @@ function sortedOrders() {
 }
 
 async function publishQueue(options = {}) {
-  const sync = queueSync.catch(() => {}).then(async () => {
+  const sync = queueSync.catch(() => { }).then(async () => {
     lastQueueState = await publishPublicQueue(orders, {
       isOpen: canteenSettings.isOpen !== false,
       changedOnly: !!options.changedOnly,
@@ -285,7 +291,7 @@ function buildTodaySlotsSectionMarkup({ showManageLink = false } = {}) {
       </div>
       <div class="slot-card-v2-actions">
         <button type="button" class="slot-action-view" data-slot-view="${escapeHtml(slot.id)}">View Bookings</button>
-        <button type="button" data-slot-edit="${escapeHtml(slot.id)}">Edit</button>
+        <button type="button" data-slot-edit="${escapeHtml(slot.id)}" title="Edit slot time & capacity">Edit</button>
         <button type="button" data-slot-toggle="${escapeHtml(slot.id)}">${slot.isAvailable === false ? "Enable" : "Disable"}</button>
         <button type="button" class="slot-delete" data-slot-clear="${escapeHtml(slot.id)}" ${canClear ? "" : "disabled"}>Clear</button>
       </div>
@@ -294,11 +300,12 @@ function buildTodaySlotsSectionMarkup({ showManageLink = false } = {}) {
 
   const groupsMarkup = FIXED_DAILY_BREAKS.map(brk => {
     const breakSlots = dailySlots.filter(slot => slotBreakKey(slot) === brk.key);
+    const windowLabel = formatBreakWindowLabel(breakSlots, brk.windowLabel);
     return `<section class="break-group">
       <div class="break-group-head">
         <div>
           <h3>${escapeHtml(brk.name)}</h3>
-          <small>${escapeHtml(brk.windowLabel)}</small>
+          <small>${escapeHtml(windowLabel)}</small>
         </div>
         <span class="eating-time-pill"><i data-lucide="utensils"></i> Eating: ${escapeHtml(brk.eatingLabel)}</span>
       </div>
@@ -480,55 +487,202 @@ function openSlotCapacityModal(slot) {
   const activeCount = activeOrdersForSlot(slot).length;
   const bookedCount = Number(slot.bookedOrders) || 0;
   const minCapacity = Math.max(1, bookedCount, activeCount);
+  const dateKey = slot.dateKey || getIstDateKey(slot.startsAt || new Date());
+  const defaultSpec = getDefaultSlotSpec(slot.slotKey);
+  const currentStartParts = getIstDateParts(slot.startsAt || new Date());
+  const currentEndParts = getIstDateParts(slot.endsAt || new Date());
+  const initialStart = formatMinuteHHMM(currentStartParts.minuteOfDay);
+  const initialEnd = formatMinuteHHMM(currentEndParts.minuteOfDay);
+  const defaultStart = defaultSpec ? formatMinuteHHMM(defaultSpec.startMinute) : initialStart;
+  const defaultEnd = defaultSpec ? formatMinuteHHMM(defaultSpec.endMinute) : initialEnd;
+  const otherSlots = todaySlots().filter(item => item.id !== slot.id);
+  const isCurrentlyDisabled = slot.isAvailable === false;
   const dialog = document.createElement("dialog");
   dialog.className = "admin-confirm-dialog";
   dialog.innerHTML = `<div class="order-details-head">
       <div>
-        <span class="order-kicker">${escapeHtml(slot.breakName || "Fixed Slot")}</span>
-        <h2>Edit Slot Capacity</h2>
+        <span class="order-kicker">${escapeHtml(slot.breakName || "Pickup Slot")}</span>
+        <h2>Edit Slot Time & Capacity</h2>
       </div>
       <form method="dialog"><button class="order-dialog-close" aria-label="Close"><i data-lucide="x"></i></button></form>
     </div>
-    <p>Fixed pickup time <strong>${escapeHtml(formatSlotTimeRange(slot))}</strong> cannot be changed. Updating capacity applies to today and is preserved for future daily resets.</p>
+    <p>Update the pickup timing (Asia/Kolkata IST) and maximum booking capacity for <strong>${escapeHtml(formatSlotTimeRange(slot))}</strong>.</p>
     <form class="admin-capacity-form" id="slotCapacityForm">
+      <div class="slot-time-fields">
+        <label class="admin-confirm-input">
+          <span>Start time (IST)</span>
+          <input type="time" name="startTime" value="${escapeHtml(initialStart)}" required>
+        </label>
+        <label class="admin-confirm-input">
+          <span>End time (IST)</span>
+          <input type="time" name="endTime" value="${escapeHtml(initialEnd)}" required>
+        </label>
+      </div>
+      <div class="slot-time-preview" id="slotTimePreview" aria-live="polite"></div>
+      ${defaultSpec ? `<div class="slot-reset-row">
+        <small>Default schedule: ${escapeHtml(formatIstTime(istDateFromMinute(dateKey, defaultSpec.startMinute)))} – ${escapeHtml(formatIstTime(istDateFromMinute(dateKey, defaultSpec.endMinute)))}</small>
+        <button type="button" class="text-button" id="resetSlotTimeBtn">Reset time</button>
+      </div>` : ""}
       <label class="admin-confirm-input">
         <span>Maximum booking capacity (${minCapacity}–100)</span>
         <input type="number" name="capacity" min="${minCapacity}" max="100" step="1" value="${escapeHtml(slot.capacity)}" required>
       </label>
-      <small>Currently booked: ${bookedCount} · Active pending: ${activeCount}</small>
+      <label class="slot-edit-option">
+        <input type="checkbox" name="saveAsDefault" checked>
+        <span>Apply this timing to future daily resets</span>
+      </label>
+      ${isCurrentlyDisabled ? `<label class="slot-edit-option">
+        <input type="checkbox" name="enableSlot">
+        <span>Enable this slot for bookings after saving</span>
+      </label>` : ""}
+      <small>Currently booked: ${bookedCount} · Active pending: ${activeCount}${activeCount > 0 ? " · Existing active orders stay assigned to this slot and Kitchen Scheduler will use the updated time." : ""}</small>
       <div class="admin-confirm-actions">
         <button type="button" class="text-button" id="cancelCapBtn">Cancel</button>
-        <button type="submit" class="admin-primary">Save capacity</button>
+        <button type="submit" class="admin-primary">Save changes</button>
       </div>
     </form>`;
   document.body.append(dialog);
+
+  const form = dialog.querySelector("#slotCapacityForm");
+  const startInput = form.elements.namedItem("startTime");
+  const endInput = form.elements.namedItem("endTime");
+  const previewEl = dialog.querySelector("#slotTimePreview");
+  const resetBtn = dialog.querySelector("#resetSlotTimeBtn");
+
+  const enableCheckbox = form.elements.namedItem("enableSlot");
+
+  const updatePreview = () => {
+    if (resetBtn) {
+      resetBtn.disabled = startInput.value === defaultStart && endInput.value === defaultEnd;
+    }
+    const startMin = parseTimeHHMM(startInput.value);
+    const endMin = parseTimeHHMM(endInput.value);
+    if (startMin === null || endMin === null) {
+      previewEl.className = "slot-time-preview tone-error";
+      previewEl.textContent = "Choose both start and end times.";
+      return;
+    }
+    if (endMin <= startMin) {
+      previewEl.className = "slot-time-preview tone-error";
+      previewEl.textContent = "End time must be after start time.";
+      return;
+    }
+    const nextStartDate = istDateFromMinute(dateKey, startMin);
+    const nextEndDate = istDateFromMinute(dateKey, endMin);
+    const duration = endMin - startMin;
+    const rangeLabel = `${formatIstTime(nextStartDate)} – ${formatIstTime(nextEndDate)}`;
+    const overlaps = otherSlots.filter(other => {
+      const oStart = toDate(other.startsAt)?.getTime() || 0;
+      const oEnd = toDate(other.endsAt)?.getTime() || 0;
+      return oStart && oEnd && nextStartDate.getTime() < oEnd && nextEndDate.getTime() > oStart;
+    });
+    const isPast = nextEndDate.getTime() <= Date.now();
+    const disabledNote = isCurrentlyDisabled && !isPast && !enableCheckbox?.checked
+      ? " · Currently closed (check Enable below to reopen)"
+      : "";
+    if (overlaps.length) {
+      previewEl.className = "slot-time-preview tone-warn";
+      previewEl.textContent = `${rangeLabel} (${duration} min) · Overlaps with ${overlaps.map(o => formatSlotTimeRange(o)).join(", ")}${disabledNote}`;
+    } else if (isPast) {
+      previewEl.className = "slot-time-preview tone-warn";
+      previewEl.textContent = `${rangeLabel} (${duration} min) · Already in the past for today`;
+    } else if (disabledNote) {
+      previewEl.className = "slot-time-preview tone-warn";
+      previewEl.textContent = `${rangeLabel} (${duration} min)${disabledNote}`;
+    } else {
+      previewEl.className = "slot-time-preview tone-ok";
+      previewEl.textContent = `${rangeLabel} (${duration} min)`;
+    }
+  };
+
+  startInput.addEventListener("input", updatePreview);
+  endInput.addEventListener("input", updatePreview);
+  enableCheckbox?.addEventListener("change", updatePreview);
+  resetBtn?.addEventListener("click", () => {
+    startInput.value = defaultStart;
+    endInput.value = defaultEnd;
+    updatePreview();
+  });
+  updatePreview();
+
   dialog.querySelector("#cancelCapBtn").onclick = () => dialog.close();
-  dialog.querySelector("#slotCapacityForm").onsubmit = async event => {
+  form.onsubmit = async event => {
     event.preventDefault();
-    const nextCap = Number(event.currentTarget.elements.namedItem("capacity").value);
+    const startVal = startInput.value.trim();
+    const endVal = endInput.value.trim();
+    const startMin = parseTimeHHMM(startVal);
+    const endMin = parseTimeHHMM(endVal);
+    if (startMin === null || endMin === null) {
+      notify("Enter valid start and end times (HH:MM).", true);
+      return;
+    }
+    if (endMin <= startMin) {
+      notify("End time must be after start time.", true);
+      return;
+    }
+    const nextCap = Number(form.elements.namedItem("capacity").value);
     if (!Number.isInteger(nextCap) || nextCap < minCapacity || nextCap > 100) {
       notify(`Capacity must be a whole number between ${minCapacity} and 100.`, true);
       return;
     }
-    const submitBtn = event.currentTarget.querySelector("button[type=submit]");
+    const nextStartsAt = istDateFromMinute(dateKey, startMin);
+    const nextEndsAt = istDateFromMinute(dateKey, endMin);
+    const nextLabel = `${formatIstTime(nextStartsAt)} – ${formatIstTime(nextEndsAt)}`;
+    const saveAsDefault = Boolean(form.elements.namedItem("saveAsDefault")?.checked);
+    const enableSlot = Boolean(form.elements.namedItem("enableSlot")?.checked);
+    if (enableSlot && nextEndsAt.getTime() <= Date.now()) {
+      notify("Cannot enable a slot whose end time has already passed today.", true);
+      return;
+    }
+    const nextAvailable = isCurrentlyDisabled ? enableSlot : true;
+    const submitBtn = form.querySelector("button[type=submit]");
     submitBtn.disabled = true;
     try {
-      const nextCapacities = { ...(canteenSettings.slotCapacities || {}), [slot.slotKey]: nextCap };
-      await Promise.all([
+      const slotKey = String(slot.slotKey || "").trim();
+      const nextCapacities = slotKey
+        ? { ...(canteenSettings.slotCapacities || {}), [slotKey]: nextCap }
+        : { ...(canteenSettings.slotCapacities || {}) };
+      const localSlotTimes = { ...(canteenSettings.slotTimes || {}) };
+      const updates = [
         updateDoc(doc(db, "pickupSlots", slot.id), {
+          startsAt: nextStartsAt,
+          endsAt: nextEndsAt,
+          label: nextLabel,
           capacity: nextCap,
+          isAvailable: nextAvailable,
           updatedAt: serverTimestamp()
-        }),
-        setDoc(doc(db, "settings", "canteen"), {
+        })
+      ];
+      if (slotKey) {
+        const settingsPayload = {
           slotCapacities: nextCapacities,
           updatedAt: serverTimestamp()
-        }, { merge: true })
-      ]);
-      canteenSettings = { ...canteenSettings, slotCapacities: nextCapacities };
+        };
+        if (saveAsDefault) {
+          const matchesDefault = defaultSpec
+            && startMin === defaultSpec.startMinute
+            && endMin === defaultSpec.endMinute;
+          if (matchesDefault) {
+            settingsPayload.slotTimes = { [slotKey]: deleteField() };
+            delete localSlotTimes[slotKey];
+          } else {
+            const override = { startTime: formatMinuteHHMM(startMin), endTime: formatMinuteHHMM(endMin) };
+            settingsPayload.slotTimes = { [slotKey]: override };
+            localSlotTimes[slotKey] = override;
+          }
+        }
+        updates.push(setDoc(doc(db, "settings", "canteen"), settingsPayload, { merge: true }));
+      }
+      await Promise.all(updates);
+      canteenSettings = {
+        ...canteenSettings,
+        slotCapacities: nextCapacities,
+        slotTimes: localSlotTimes
+      };
       dialog.close();
-      notify(`Updated capacity for ${formatSlotTimeRange(slot)} to ${nextCap} orders.`);
+      notify(`Updated slot to ${nextLabel} (capacity ${nextCap}).`);
     } catch (error) {
-      notify(`Could not update capacity: ${error.message}`, true);
+      notify(`Could not update pickup slot: ${error.message}`, true);
       submitBtn.disabled = false;
     }
   };
@@ -747,8 +901,8 @@ function renderKitchen() {
     </div>
     <section class="table-card table-scroll">
       ${entries.length
-        ? `<table class="admin-table kitchen-table"><thead><tr><th>Token</th><th>Items</th><th>Pickup slot</th><th>Est. prep</th><th>Start by</th><th>Countdown</th><th>Priority</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows}</tbody></table>`
-        : `<p class="admin-empty">No active orders in the kitchen queue. Cancelled, rejected, and collected orders are excluded.</p>`}
+      ? `<table class="admin-table kitchen-table"><thead><tr><th>Token</th><th>Items</th><th>Pickup slot</th><th>Est. prep</th><th>Start by</th><th>Countdown</th><th>Priority</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows}</tbody></table>`
+      : `<p class="admin-empty">No active orders in the kitchen queue. Cancelled, rejected, and collected orders are excluded.</p>`}
       <p class="kitchen-assumption-note"><strong>Scheduling assumption:</strong> Estimates use each order's <code>prepMinutes</code> (longest dish in the order) plus the configured ${config.kitchenBufferMinutes} min buffer. This does not assume all meals cook in parallel or guarantee readiness — staff manually updates order status.</p>
     </section>`;
 
@@ -804,11 +958,11 @@ function renderOverview() {
     <div class="admin-title"><div><h1>Today’s overview</h1><small>Live Firestore dashboard · Asia/Kolkata</small><span class="open-pill ${canteenSettings.isOpen === false ? "closed" : ""}">${canteenSettings.isOpen === false ? "Canteen closed" : "Canteen open"}</span></div><div class="overview-actions"><button class="admin-primary canteen-toggle ${canteenSettings.isOpen === false ? "closed" : ""}" id="canteenToggle">${canteenSettings.isOpen === false ? "Open canteen" : "Close canteen"}</button><button class="admin-primary" id="initializeDemo" ${dataReady ? "" : "disabled"}>Initialize demo data</button></div></div>
     <div class="stat-grid">
       ${[
-        ["Orders", orders.length, "clipboard-list"],
-        ["Preparing", count("Preparing"), "cooking-pot"],
-        ["Ready", count("Ready to Collect"), "bell-ring"],
-        ["Demo revenue", rupees(demoRevenue), "indian-rupee"]
-      ].map(item => `<div class="stat-card"><div class="stat-card-head"><span>${item[0]}</span><i data-lucide="${item[2]}"></i></div><strong>${item[1]}</strong><small>Realtime Firestore data</small></div>`).join("")}
+      ["Orders", orders.length, "clipboard-list"],
+      ["Preparing", count("Preparing"), "cooking-pot"],
+      ["Ready", count("Ready to Collect"), "bell-ring"],
+      ["Demo revenue", rupees(demoRevenue), "indian-rupee"]
+    ].map(item => `<div class="stat-card"><div class="stat-card-head"><span>${item[0]}</span><i data-lucide="${item[2]}"></i></div><strong>${item[1]}</strong><small>Realtime Firestore data</small></div>`).join("")}
     </div>
     ${buildKitchenOverviewWidget()}
     ${buildTodaySlotsSectionMarkup({ showManageLink: true })}
@@ -946,7 +1100,7 @@ async function deleteAllOrders() {
     button.textContent = "Deleting…";
   }
   orders = [];
-  await queueSync.catch(() => {});
+  await queueSync.catch(() => { });
   try {
     const [orderSnapshot, queueSnapshot] = await Promise.all([
       getDocs(collection(db, "orders")),
@@ -1139,10 +1293,10 @@ function renderPayments() {
       <div><strong>${payments.length}</strong><span>Total payment records</span></div>
     </div>
     <section class="table-card table-scroll">${payments.length ? `<table class="admin-table"><thead><tr><th>Transaction</th><th>Order</th><th>Method</th><th>Amount</th><th>Status</th><th>Refund ID</th></tr></thead><tbody>${payments.map(payment => {
-      const isRefunded = payment.paymentStatus === "Refunded" || payment.refundStatus === "Refunded";
-      const pillClass = isRefunded ? "availability-pill disabled" : "availability-pill";
-      return `<tr><td>${escapeHtml(payment.transactionId || "—")}</td><td>${escapeHtml(payment.orderId)}</td><td>${escapeHtml(paymentMethodLabel(payment.paymentMethod))}</td><td>${rupees(payment.amount || 0)}</td><td><span class="${pillClass}">${escapeHtml(isRefunded ? "Refunded (Demo)" : payment.paymentStatus)}</span></td><td>${isRefunded ? `<code>${escapeHtml(payment.refundId || `REF-${String(payment.orderId || "").slice(0, 8).toUpperCase()}`)}</code>` : "—"}</td></tr>`;
-    }).join("")}</tbody></table>` : "<p class='admin-empty'>No payment records yet.</p>"}</section>`;
+    const isRefunded = payment.paymentStatus === "Refunded" || payment.refundStatus === "Refunded";
+    const pillClass = isRefunded ? "availability-pill disabled" : "availability-pill";
+    return `<tr><td>${escapeHtml(payment.transactionId || "—")}</td><td>${escapeHtml(payment.orderId)}</td><td>${escapeHtml(paymentMethodLabel(payment.paymentMethod))}</td><td>${rupees(payment.amount || 0)}</td><td><span class="${pillClass}">${escapeHtml(isRefunded ? "Refunded (Demo)" : payment.paymentStatus)}</span></td><td>${isRefunded ? `<code>${escapeHtml(payment.refundId || `REF-${String(payment.orderId || "").slice(0, 8).toUpperCase()}`)}</code>` : "—"}</td></tr>`;
+  }).join("")}</tbody></table>` : "<p class='admin-empty'>No payment records yet.</p>"}</section>`;
 }
 
 function renderFeedback() {
@@ -1343,10 +1497,10 @@ function renderAnalytics() {
       <section class="chart-card">
         <h3>Today’s slot occupancy</h3>
         ${dailySlots.length ? `<div class="analytics-list">${dailySlots.map(slot => {
-          const occ = computeSlotOccupancy(slot);
-          const color = occ.tone === "red" ? "#dc2626" : occ.tone === "orange" ? "#f97316" : occ.tone === "grey" ? "#9ca3af" : "#16a34a";
-          return `<div class="analytics-row"><div class="analytics-row-head"><span>${escapeHtml(formatSlotTimeRange(slot))} (${escapeHtml(slot.breakName || "")})</span><strong>${occ.booked}/${occ.capacity} · ${occ.occupancyPercent}% (${escapeHtml(occ.rushLabel)})</strong></div><div class="analytics-track"><span style="width:${Math.min(100, occ.occupancyPercent)}%;background:${color}"></span></div></div>`;
-        }).join("")}</div>` : `<p class="admin-empty">Today’s fixed slots are not loaded yet.</p>`}
+    const occ = computeSlotOccupancy(slot);
+    const color = occ.tone === "red" ? "#dc2626" : occ.tone === "orange" ? "#f97316" : occ.tone === "grey" ? "#9ca3af" : "#16a34a";
+    return `<div class="analytics-row"><div class="analytics-row-head"><span>${escapeHtml(formatSlotTimeRange(slot))} (${escapeHtml(slot.breakName || "")})</span><strong>${occ.booked}/${occ.capacity} · ${occ.occupancyPercent}% (${escapeHtml(occ.rushLabel)})</strong></div><div class="analytics-track"><span style="width:${Math.min(100, occ.occupancyPercent)}%;background:${color}"></span></div></div>`;
+  }).join("")}</div>` : `<p class="admin-empty">Today’s fixed slots are not loaded yet.</p>`}
         <h3 style="margin-top:20px">Order status breakdown</h3>
         <div class="analytics-list">${statusList.map(status => { const c = filteredOrders.filter(o => o.status === status).length; return `<div class="analytics-row"><div class="analytics-row-head"><span>${escapeHtml(status)}</span><strong>${c}</strong></div><div class="analytics-track"><span style="width:${Math.round((c / maxStatusCount) * 100)}%"></span></div></div>`; }).join("")}</div>
       </section>
@@ -1426,10 +1580,14 @@ function renderAnalytics() {
 
 function renderSettings() {
   const qConfig = normalizeQueueConfig(canteenSettings);
+  const slotTimes = canteenSettings.slotTimes && typeof canteenSettings.slotTimes === "object"
+    ? canteenSettings.slotTimes
+    : {};
   const breakSummaryRows = FIXED_DAILY_BREAKS.map(brk => {
-    const sampleSlots = buildTodayPickupSlots({ now: new Date() }).filter(s => s.breakKey === brk.key);
+    const sampleSlots = buildTodayPickupSlots({ now: new Date(), slotTimes }).filter(s => s.breakKey === brk.key);
+    const windowLabel = formatBreakWindowLabel(sampleSlots, brk.windowLabel);
     return `<div class="fixed-schedule-card">
-      <strong>${escapeHtml(brk.name)} (${escapeHtml(brk.windowLabel)})</strong>
+      <strong>${escapeHtml(brk.name)} (${escapeHtml(windowLabel)})</strong>
       <ul>${sampleSlots.map(s => `<li>${escapeHtml(s.label)}</li>`).join("")}</ul>
       <small>Eating time (no bookings): ${escapeHtml(brk.eatingLabel)}</small>
     </div>`;
@@ -1453,8 +1611,8 @@ function renderSettings() {
           </div>
         </fieldset>
         <fieldset class="break-settings">
-          <legend>Fixed daily break schedule (Asia/Kolkata)</legend>
-          <p>These 5 daily pickup timings are fixed and reset automatically at midnight IST. Individual slot capacities can be adjusted from the Pickup Slots section without changing timings.</p>
+          <legend>Daily break schedule (Asia/Kolkata)</legend>
+          <p>These 5 daily pickup slots reset automatically at midnight IST. Individual slot timings and capacities can be edited from the Pickup Slots section.</p>
           <div class="fixed-schedule-grid">${breakSummaryRows}</div>
         </fieldset>
         <div><button class="admin-primary" type="submit">Save settings</button></div>
@@ -1559,7 +1717,10 @@ async function syncScheduledPickupSlots() {
     const slotCapacities = canteenSettings.slotCapacities && typeof canteenSettings.slotCapacities === "object"
       ? canteenSettings.slotCapacities
       : {};
-    const generated = buildTodayPickupSlots({ now, defaultCapacity, slotCapacities });
+    const slotTimes = canteenSettings.slotTimes && typeof canteenSettings.slotTimes === "object"
+      ? canteenSettings.slotTimes
+      : {};
+    const generated = buildTodayPickupSlots({ now, defaultCapacity, slotCapacities, slotTimes });
     const expectedIds = new Set(generated.map(slot => slot.id));
     let added = 0;
     let retired = 0;
@@ -1648,7 +1809,7 @@ function toggleAdminSidebar() {
     toggleBtn?.setAttribute("aria-expanded", String(open));
   } else {
     const collapsed = document.body.classList.toggle("sidebar-collapsed");
-    try { localStorage.setItem("bvc-admin-sidebar-collapsed", collapsed ? "1" : "0"); } catch (_) {}
+    try { localStorage.setItem("bvc-admin-sidebar-collapsed", collapsed ? "1" : "0"); } catch (_) { }
     toggleBtn?.setAttribute("aria-expanded", String(!collapsed));
   }
 }
@@ -1658,7 +1819,7 @@ try {
     document.body.classList.add("sidebar-collapsed");
     document.getElementById("menuToggle")?.setAttribute("aria-expanded", "false");
   }
-} catch (_) {}
+} catch (_) { }
 
 document.querySelectorAll("[data-panel]").forEach(button => button.onclick = () => showPanel(button.dataset.panel));
 document.getElementById("menuToggle").onclick = toggleAdminSidebar;
@@ -1708,7 +1869,7 @@ onAuthStateChanged(auth, async user => {
 
     unsubscribers.push(
       listenCanteenSettings(settings => {
-        canteenSettings = { isOpen: true, notice: "", defaultCapacity: DEFAULT_SLOT_CAPACITY, slotCapacities: {}, ...settings };
+        canteenSettings = { isOpen: true, notice: "", defaultCapacity: DEFAULT_SLOT_CAPACITY, slotCapacities: {}, slotTimes: {}, ...settings };
         if (activePanel === "overview") renderOverview();
         if (activePanel === "slots") renderSlots();
         if (activePanel === "settings") renderSettings();

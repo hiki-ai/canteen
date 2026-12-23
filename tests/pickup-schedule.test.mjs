@@ -3,11 +3,16 @@ import test from "node:test";
 import {
   buildTodayPickupSlots,
   filterTodayFixedSlots,
+  formatBreakWindowLabel,
   formatIstTime,
+  formatMinuteHHMM,
+  getDefaultSlotSpec,
   getIstDateKey,
   getSlotAdminStatus,
   getSlotStudentStatus,
   isEatingTime,
+  normalizeSlotTimeOverride,
+  parseTimeHHMM,
   summarizeDailySlots
 } from "../js/pickup-schedule.mjs";
 
@@ -131,4 +136,67 @@ test("marks slots expired after their end time in IST", () => {
   assert.equal(getSlotAdminStatus(slots[0], afterMorning).key, "expired");
   assert.equal(getSlotStudentStatus(slots[0], { now: afterMorning, prepMinutes: 1 }).key, "expired");
   assert.equal(getSlotStudentStatus(slots[1], { now: afterMorning, prepMinutes: 1 }).key, "expired"); // already started
+});
+
+test("supports parsing, formatting, and normalizing custom slot times", () => {
+  assert.equal(parseTimeHHMM("11:30"), 690);
+  assert.equal(parseTimeHHMM("00:05"), 5);
+  assert.equal(parseTimeHHMM("23:59"), 1439);
+  assert.equal(parseTimeHHMM("24:00"), null);
+  assert.equal(parseTimeHHMM("12:60"), null);
+  assert.equal(parseTimeHHMM("bad"), null);
+
+  assert.equal(formatMinuteHHMM(690), "11:30");
+  assert.equal(formatMinuteHHMM(5), "00:05");
+
+  assert.deepEqual(normalizeSlotTimeOverride({ startTime: "10:15", endTime: "10:30" }), {
+    startMinute: 615,
+    endMinute: 630,
+    startTime: "10:15",
+    endTime: "10:30"
+  });
+  assert.deepEqual(normalizeSlotTimeOverride({ startMinute: 615, endMinute: 630 }), {
+    startMinute: 615,
+    endMinute: 630,
+    startTime: "10:15",
+    endTime: "10:30"
+  });
+  assert.equal(normalizeSlotTimeOverride({ startMinute: null, endMinute: 600 }), null);
+  assert.equal(normalizeSlotTimeOverride({ startMinute: "", endMinute: 600 }), null);
+  assert.equal(normalizeSlotTimeOverride({ startTime: "10:30", endTime: "10:15" }), null);
+  assert.equal(normalizeSlotTimeOverride({ startTime: "10:30", endTime: "10:30" }), null);
+  assert.equal(normalizeSlotTimeOverride(null), null);
+
+  const spec = getDefaultSlotSpec("morning-0690");
+  assert.equal(spec?.startMinute, 690);
+  assert.equal(spec?.endMinute, 695);
+  assert.equal(getDefaultSlotSpec("missing"), null);
+});
+
+test("applies custom slotTimes overrides across date rollover and ignores invalid overrides", () => {
+  const nextDayIst = new Date("2026-12-24T03:30:00Z");
+  const slots = buildTodayPickupSlots({
+    now: nextDayIst,
+    slotTimes: {
+      "morning-0690": { startTime: "10:45", endTime: "11:00" },
+      "lunch-0765": { startTime: "14:00", endTime: "13:30" } // invalid: end before start
+    }
+  });
+
+  assert.equal(slots[0].id, "slot-20261224-morning-0690");
+  assert.equal(formatIstTime(slots[0].startsAt), "10:45 AM");
+  assert.equal(formatIstTime(slots[0].endsAt), "11:00 AM");
+  assert.equal(slots[0].label, "10:45 AM – 11:00 AM");
+
+  // Invalid override falls back to default schedule
+  assert.equal(formatIstTime(slots[2].startsAt), "12:45 PM");
+  assert.equal(formatIstTime(slots[2].endsAt), "12:55 PM");
+
+  // Break window label reflects edited slots dynamically
+  const morningSlots = slots.filter(slot => slot.breakKey === "morning");
+  assert.equal(formatBreakWindowLabel(morningSlots), "10:45 AM – 11:40 AM");
+  assert.equal(formatBreakWindowLabel([], "Fallback"), "Fallback");
+
+  // Edited slots remain visible through filterTodayFixedSlots
+  assert.equal(filterTodayFixedSlots(slots, nextDayIst).length, 5);
 });

@@ -16,6 +16,7 @@ import { startNotificationCenter } from "./notification-center.js";
 import {
   FIXED_DAILY_BREAKS,
   filterTodayFixedSlots,
+  formatBreakWindowLabel,
   formatIstTime,
   formatSlotTimeRange,
   getSlotStudentStatus,
@@ -474,12 +475,14 @@ function renderCheckout() {
   const breakCardsMarkup = FIXED_DAILY_BREAKS.map(brk => {
     const badge = breakSummaryBadge(brk.key);
     const active = checkoutBreakKey === brk.key;
+    const brkSlots = evaluated.filter(entry => entry.breakKey === brk.key).map(entry => entry.slot);
+    const windowLabel = formatBreakWindowLabel(brkSlots, brk.windowLabel);
     return `<button type="button" class="break-choice-card ${active ? "selected" : ""}" data-break-choice="${escapeHtml(brk.key)}" aria-pressed="${active}">
       <div class="break-choice-top">
         <strong>${escapeHtml(brk.name)}</strong>
         <span class="slot-status-pill tone-${badge.tone}">${escapeHtml(badge.text)}</span>
       </div>
-      <span class="break-choice-time">${escapeHtml(brk.windowLabel)}</span>
+      <span class="break-choice-time">${escapeHtml(windowLabel)}</span>
       <small>Eating time: ${escapeHtml(brk.eatingLabel)}</small>
     </button>`;
   }).join("");
